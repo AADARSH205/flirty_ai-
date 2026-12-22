@@ -7,7 +7,7 @@ import requests
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from .config_loader import Config, OllamaConfig
+from .config_loader import Config
 from .scraper import ScrapedProfile
 
 
@@ -118,6 +118,7 @@ class AIEngine:
     def _build_prompt(self, profile: ScrapedProfile) -> str:
         """Build the VLM prompt with profile text and preferences."""
         profile_text = "\n".join(profile.texts) if profile.texts else "(no text extracted)"
+        min_auto_score = self.config.safety.min_auto_score
 
         return f"""You are a dating app assistant analyzing a profile for Hinge/Bumble.
 
@@ -145,7 +146,7 @@ Analyze this profile and respond with STRICT JSON only (no markdown, no extra te
 }}
 
 Rules:
-- decision: "like" if fit_score >= 6, else "pass"
+- decision: "like" if fit_score >= {min_auto_score}, else "pass"
 - fit_score: 1-10 based on preferences match
 - hook_used: Must be a SPECIFIC detail from profile (not generic)
 - openers: Exactly 3, each under 18 words, NO "hey", NO generic pickup lines, NO physical-only compliments, NO forced emojis"""
@@ -186,7 +187,7 @@ Respond with STRICT JSON only:
 
     def _parse_response(self, content: str, profile: ScrapedProfile) -> AIResult:
         """Parse and repair JSON response from VLM."""
-        # Extract JSON from response (strip markdown fences, find {...})
+        # Extract JSON from response (strip markdown fences, find {{...}})
         json_str = self._extract_json(content)
         if not json_str:
             raise ValueError(f"No JSON found in response: {content[:200]}")
@@ -208,7 +209,7 @@ Respond with STRICT JSON only:
         # Normalize decision
         decision = data["decision"].lower().strip()
         if decision not in ("like", "pass"):
-            decision = "like" if data.get("fit_score", 5) >= 6 else "pass"
+            decision = "like" if data.get("fit_score", 5) >= self.config.safety.min_auto_score else "pass"
 
         # Clamp fit_score
         fit_score = max(1, min(10, int(data.get("fit_score", 5))))
@@ -247,8 +248,14 @@ Respond with STRICT JSON only:
         """Repair common JSON formatting issues."""
         # Fix trailing commas before } or ]
         json_str = re.sub(r",\s*([}\]])", r"\1", json_str)
-        # Fix unescaped newlines in strings (but not already escaped)
-        json_str = re.sub(r'(?<!\\\\)\n', '\\n', json_str)
-        # Fix unescaped tabs
-        json_str = re.sub(r'(?<!\\\\)\t', '\\t', json_str)
+        # Fix unescaped control characters inside string values
+        # This regex finds unescaped newlines, tabs, carriage returns inside quoted strings
+        def fix_control_chars(match):
+            # Replace actual control chars with escaped versions inside the string
+            s = match.group(0)
+            s = s.replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t')
+            return s
+        
+        # Match quoted strings and fix control chars inside them
+        json_str = re.sub(r'"(?:[^"\\]|\\.)*"', fix_control_chars, json_str)
         return json_str

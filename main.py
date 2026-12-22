@@ -37,7 +37,7 @@ def print_banner() -> None:
 
 
 def run_setup_check(device: DeviceManager, config) -> int:
-    """Run setup diagnostic and return exit code."""
+    """Run setup diagnostic and return exit code. Works even if ADB not connected."""
     console.print("\n[bold]Running setup check...[/bold]\n")
     results = device.run_setup_check(config.ollama.url, config.ollama.model)
 
@@ -71,7 +71,7 @@ def run_inspector(device: DeviceManager) -> int:
 
 
 def run_stats(storage: Storage) -> int:
-    """Display statistics."""
+    """Display statistics (works offline, no ADB needed)."""
     storage.render_stats()
     return 0
 
@@ -104,16 +104,17 @@ def run_copilot_mode(
             console.print("[dim]Scanning profile...[/dim]")
             start_time = time.time()
             profile = scraper.scrape_profile()
-            latency_ms = int((time.time() - start_time) * 1000)
 
-            # Check deduplication
+            # Check deduplication (only counts actual likes/passes)
             is_duplicate = storage.has_seen_profile(profile.profile_hash)
             if is_duplicate:
                 console.print("[yellow]⚠ Profile already seen (duplicate hash)[/yellow]")
 
             # AI Analysis
             console.print("[dim]Analyzing with Ollama...[/dim]")
+            ai_start = time.time()
             ai_result = ai_engine.analyze_profile(profile)
+            latency_ms = int((time.time() - start_time) * 1000)  # Total time including AI
 
             # Display result
             decision_color = "green" if ai_result.decision == "like" else "red"
@@ -139,7 +140,6 @@ def run_copilot_mode(
 
             # Get user action
             while True:
-                # For duplicates, don't show opener options (1/2/3) since we already saw this profile
                 if is_duplicate:
                     choices = ["p", "pass", "s", "skip", "q", "quit"]
                     prompt_msg = "\n[bold]Action (duplicate)[/bold]"
@@ -178,7 +178,6 @@ def run_copilot_mode(
                     tweak = Prompt.ask("Tweak (optional)", default="")
                     console.print("[dim]Regenerating openers...[/dim]")
                     ai_result = ai_engine.regenerate_openers(profile, ai_result, tweak)
-                    # Re-display
                     panel_content = (
                         f"[bold]Decision:[/bold] [{decision_color}]{ai_result.decision.upper()}[/{decision_color}]\n"
                         f"[bold]Fit Score:[/bold] {ai_result.fit_score}/10\n"
@@ -201,7 +200,10 @@ def run_copilot_mode(
                     )
                     if result.success:
                         console.print(f"[green]{result.message}[/green]")
-                        console.print("[yellow]→ Review on phone and tap Send when ready[/yellow]")
+                        if config.app == "hinge":
+                            console.print("[yellow]→ Review on phone and tap Send when ready[/yellow]")
+                        else:
+                            console.print("[yellow]→ Opener copied to clipboard for when match occurs[/yellow]")
                     else:
                         console.print(f"[red]{result.message}[/red]")
                     break
@@ -232,6 +234,9 @@ def run_auto_mode(
     """Automated mode loop."""
     console.print("\n[bold yellow]AUTO MODE[/bold yellow] - Press Ctrl+C to stop\n")
 
+    if dry_run:
+        console.print("[yellow]DRY RUN - Analyzing one profile only[/yellow]")
+
     action_count = 0
 
     try:
@@ -250,9 +255,8 @@ def run_auto_mode(
             console.print(f"[dim]Scanning profile #{action_count + 1}...[/dim]")
             start_time = time.time()
             profile = scraper.scrape_profile()
-            latency_ms = int((time.time() - start_time) * 1000)
 
-            # Deduplication
+            # Deduplication (only counts actual likes/passes)
             if storage.has_seen_profile(profile.profile_hash):
                 console.print("[yellow]Duplicate profile, passing...[/yellow]")
                 if not dry_run:
@@ -263,12 +267,15 @@ def run_auto_mode(
 
             # Analyze
             console.print("[dim]Analyzing...[/dim]")
+            ai_start = time.time()
             ai_result = ai_engine.analyze_profile(profile)
+            latency_ms = int((time.time() - start_time) * 1000)  # Total time including AI
 
             console.print(f"  Score: {ai_result.fit_score}/10 | Decision: {ai_result.decision} | Hook: {ai_result.hook_used}")
 
-            if ai_result.fit_score < config.safety.min_auto_score:
-                console.print(f"  [dim]Below threshold ({config.safety.min_auto_score}), passing[/dim]")
+            # Require BOTH decision == "like" AND fit_score >= min_auto_score
+            if ai_result.decision != "like" or ai_result.fit_score < config.safety.min_auto_score:
+                console.print(f"  [dim]Below threshold (decision={ai_result.decision}, score={ai_result.fit_score} < {config.safety.min_auto_score}), passing[/dim]")
                 if not dry_run:
                     executor.execute_pass()
                 storage.log_profile(
@@ -293,8 +300,12 @@ def run_auto_mode(
 
             action_count += 1
 
-            if not dry_run:
-                executor.wait_between_profiles()
+            if dry_run:
+                # In dry-run auto mode, run once and exit
+                console.print("[yellow]DRY RUN complete - exiting auto mode[/yellow]")
+                break
+
+            executor.wait_between_profiles()
 
     except KeyboardInterrupt:
         console.print("\n[yellow]Stopped by user[/yellow]")
@@ -314,7 +325,7 @@ Examples:
   python main.py --inspect                # UI inspector + debug_overlay.png
   python main.py --setup-check            # Diagnostic check
   python main.py --wireless 192.168.1.100 # Wireless ADB
-  python main.py --stats                  # Show statistics
+  python main.py --stats                  # Show statistics (offline)
         """
     )
     parser.add_argument("--app", choices=["hinge", "bumble"], help="Target app (overrides config)")
@@ -323,13 +334,13 @@ Examples:
     parser.add_argument("--inspect", action="store_true", help="Run UI inspector")
     parser.add_argument("--setup-check", action="store_true", help="Run diagnostic check")
     parser.add_argument("--wireless", metavar="IP", help="Connect via Wireless ADB (IP:5555)")
-    parser.add_argument("--stats", action="store_true", help="Show statistics")
+    parser.add_argument("--stats", action="store_true", help="Show statistics (works offline)")
 
     args = parser.parse_args()
 
     print_banner()
 
-    # Load config
+    # Load config (always needed)
     try:
         config, selectors = load_config(CONFIG_PATH, SELECTORS_PATH)
     except Exception as e:
@@ -342,40 +353,59 @@ Examples:
 
     app_selectors = get_app_selectors(selectors, config.app)
 
+    # Initialize storage (needed for --stats, works offline)
+    storage = Storage(DATA_DIR)
+
+    # Handle --stats BEFORE connecting to ADB (works offline)
+    if args.stats:
+        return run_stats(storage)
+
     # Initialize device
     device = DeviceManager(config)
+    adb_connected = False
     try:
         if args.wireless:
             device.connect_wireless(args.wireless)
         else:
             device.connect_usb()
+        adb_connected = True
     except Exception as e:
-        console.print(f"[red]Connection failed: {e}[/red]")
-        return 1
+        if args.setup_check:
+            # Allow --setup-check to run even if ADB fails
+            console.print(f"[yellow]ADB connection failed: {e}[/yellow]")
+            console.print("[dim]Running setup check with available info...[/dim]")
+        else:
+            console.print(f"[red]Connection failed: {e}[/red]")
+            return 1
 
     # Keep screen on
-    device.keep_screen_on(True)
+    if adb_connected:
+        device.keep_screen_on(True)
 
     # Initialize components
-    storage = Storage(DATA_DIR)
     scraper = ProfileScraper(device, config, app_selectors)
     ai_engine = AIEngine(config)
     executor = ActionExecutor(device, config, app_selectors, storage)
 
-    # Handle special commands
+    # Handle --setup-check (works with or without ADB)
     if args.setup_check:
-        device.keep_screen_on(False)
+        if adb_connected:
+            device.keep_screen_on(False)
         return run_setup_check(device, config)
 
+    # Handle --inspect (requires ADB)
     if args.inspect:
+        if not adb_connected:
+            console.print("[red]--inspect requires ADB connection[/red]")
+            return 1
         device.keep_screen_on(False)
         return run_inspector(device)
 
-    if args.stats:
-        device.keep_screen_on(False)
-        return run_stats(storage)
+    # Run main mode (requires ADB)
+    if not adb_connected:
+        console.print("[red]ADB connection required for Copilot/Auto mode[/red]")
+        return 1
 
-    # Run main mode
     try:
         if args.mode == "auto":
             return run_auto_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run)

@@ -2,27 +2,34 @@
 # Externalized button matching rules for Hinge & Bumble
 # Supports priority matching by resource_ids, content_desc_contains, text_contains
 # First match in the list wins
+# 
+# IMPORTANT: Hinge's Android package is "co.hinge.app" (NOT com.hinge.app)
+# Bumble's package is "com.bumble.app"
+# Run `python main.py --inspect` on your device to capture exact IDs and content-desc strings
 
 hinge:
   like_button:
-    - resource_id: "com.hinge.app:id/like_button"
+    # Priority 1: Resource ID (most reliable)
+    - resource_id: "co.hinge.app:id/like_button"
+    # Priority 2: Content description (accessibility)
     - content_desc_contains: "Like"
-    - text_contains: "Like"
+    # Priority 3: Text (fallback - but risky, can match bio text like "I like dogs")
+    # - text_contains: "Like"  # COMMENTED OUT: too risky, matches bio text
   pass_button:
-    - resource_id: "com.hinge.app:id/pass_button"
+    - resource_id: "co.hinge.app:id/pass_button"
     - content_desc_contains: "Pass"
-    - text_contains: "Pass"
-    - resource_id: "com.hinge.app:id/skip_button"
+    - resource_id: "co.hinge.app:id/skip_button"
     - content_desc_contains: "Skip"
-    - text_contains: "Skip"
+    # - text_contains: "Pass"  # COMMENTED OUT: risky
+    # - text_contains: "Skip"  # COMMENTED OUT: risky
   comment_input:
-    - resource_id: "com.hinge.app:id/comment_input"
+    - resource_id: "co.hinge.app:id/comment_input"
     - class: "android.widget.EditText"
     - content_desc_contains: "Add a comment"
   send_button:
-    - resource_id: "com.hinge.app:id/send_button"
+    - resource_id: "co.hinge.app:id/send_button"
     - content_desc_contains: "Send"
-    - text_contains: "Send"
+    # - text_contains: "Send"  # COMMENTED OUT: risky
   ignore_texts:
     - "Discover"
     - "Standouts"
@@ -51,15 +58,15 @@ bumble:
   like_button:
     - resource_id: "com.bumble.app:id/like_button"
     - content_desc_contains: "Like"
-    - text_contains: "Like"
+    # - text_contains: "Like"  # COMMENTED OUT: risky
     - resource_id: "com.bumble.app:id/right_swipe_button"
   pass_button:
     - resource_id: "com.bumble.app:id/pass_button"
     - content_desc_contains: "Pass"
-    - text_contains: "Pass"
     - resource_id: "com.bumble.app:id/left_swipe_button"
     - content_desc_contains: "Nope"
-    - text_contains: "Nope"
+    # - text_contains: "Pass"  # COMMENTED OUT: risky
+    # - text_contains: "Nope"  # COMMENTED OUT: risky
   comment_input:
     - resource_id: "com.bumble.app:id/comment_input"
     - class: "android.widget.EditText"
@@ -67,7 +74,7 @@ bumble:
   send_button:
     - resource_id: "com.bumble.app:id/send_button"
     - content_desc_contains: "Send"
-    - text_contains: "Send"
+    # - text_contains: "Send"  # COMMENTED OUT: risky
   ignore_texts:
     - "Discover"
     - "Matches"

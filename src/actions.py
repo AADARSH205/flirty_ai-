@@ -21,8 +21,6 @@ DISMISS_SELECTORS = [
     {"text_contains": "Close"},
     {"content_desc_contains": "Close"},
     {"content_desc_contains": "Dismiss"},
-    {"resource_id": "com.hinge.app:id/dismiss_button"},
-    {"resource_id": "com.bumble.app:id/dismiss_button"},
 ]
 
 
@@ -53,8 +51,15 @@ class ActionExecutor:
 
     def execute_pass(self) -> ActionResult:
         """Execute pass action."""
-        self._ensure_agent_alive()
-        element = self.device.find_element(self.app_selectors["pass_button"])
+        # Check daily limit for passes too
+        can_proceed, count = self.check_daily_limit()
+        if not can_proceed:
+            return ActionResult(False, "pass", f"Daily limit reached ({count}/{self.config.safety.daily_action_limit})")
+
+        if not self.device.ensure_agent_responsive():
+            return ActionResult(False, "pass", "Device connection lost")
+
+        element = self.device.find_element(self.app_selectors["pass_button"], require_clickable=True)
         if not element:
             self.consecutive_failures += 1
             return ActionResult(False, "pass", "Pass button not found")
@@ -69,8 +74,9 @@ class ActionExecutor:
             return ActionResult(False, "pass", "Tap failed")
 
     def execute_like_with_opener(self, opener_text: str, auto_send: bool = False) -> ActionResult:
-        """Execute like with opener. In copilot mode, pauses before send."""
-        self._ensure_agent_alive()
+        """Execute like with opener. Handles Hinge (comment input) and Bumble (no comment input)."""
+        if not self.device.ensure_agent_responsive():
+            return ActionResult(False, "like", "Device connection lost")
 
         # Check daily limit
         can_proceed, count = self.check_daily_limit()
@@ -78,7 +84,7 @@ class ActionExecutor:
             return ActionResult(False, "like", f"Daily limit reached ({count}/{self.config.safety.daily_action_limit})")
 
         # Tap like button
-        like_elem = self.device.find_element(self.app_selectors["like_button"])
+        like_elem = self.device.find_element(self.app_selectors["like_button"], require_clickable=True)
         if not like_elem:
             self.consecutive_failures += 1
             return ActionResult(False, "like", "Like button not found")
@@ -88,14 +94,26 @@ class ActionExecutor:
             self.consecutive_failures += 1
             return ActionResult(False, "like", "Like tap failed")
 
+        # App-specific flow after Like
+        app = self.config.app
+
+        if app == "hinge":
+            return self._execute_hinge_like(opener_text, auto_send)
+        elif app == "bumble":
+            return self._execute_bumble_like(opener_text, auto_send)
+        else:
+            return ActionResult(False, "like", f"Unknown app: {app}")
+
+    def _execute_hinge_like(self, opener_text: str, auto_send: bool) -> ActionResult:
+        """Hinge: Like opens comment input for opener."""
         # Wait for comment input to appear
         time.sleep(random.uniform(0.5, 1.2))
 
         # Find and focus comment input
-        comment_elem = self.device.find_element(self.app_selectors["comment_input"])
+        comment_elem = self.device.find_element(self.app_selectors["comment_input"], require_clickable=False)
         if not comment_elem:
             self.consecutive_failures += 1
-            return ActionResult(False, "like", "Comment input not found after like")
+            return ActionResult(False, "like", "Comment input not found after like (Hinge)")
 
         # Tap to focus
         self.device.human_tap(comment_elem["bounds"], self.config.safety.tap_jitter_px)
@@ -107,10 +125,8 @@ class ActionExecutor:
             return ActionResult(False, "like", "Failed to type opener")
 
         if auto_send:
-            # Auto mode: tap send button
             return self._auto_send()
         else:
-            # Copilot mode: pause for user to review and send
             self.consecutive_failures = 0
             return ActionResult(
                 True, "like",
@@ -118,13 +134,41 @@ class ActionExecutor:
                 opener_used=opener_text
             )
 
+    def _execute_bumble_like(self, opener_text: str, auto_send: bool) -> ActionResult:
+        """
+        Bumble Discovery: Like swipes right immediately, no comment input.
+        Opener is copied to clipboard as a note for when match occurs.
+        """
+        # On Bumble Discovery, Like = immediate right swipe. No comment box appears.
+        # We copy the opener to clipboard for later use when match happens.
+        try:
+            self.device.d.set_clipboard(opener_text) if hasattr(self.device, 'd') and self.device.d else None
+        except Exception:
+            pass
+
+        self.consecutive_failures = 0
+        if auto_send:
+            # Auto mode: just swipe (already done), no send needed
+            return ActionResult(
+                True, "like",
+                "Bumble: Swiped right (Like). Opener copied to clipboard for when match occurs.",
+                opener_used=opener_text
+            )
+        else:
+            # Copilot mode: user reviews
+            return ActionResult(
+                True, "like",
+                "Bumble: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",
+                opener_used=opener_text
+            )
+
     def _auto_send(self) -> ActionResult:
-        """Auto-send in auto mode."""
+        """Auto-send in auto mode (Hinge only - Bumble doesn't have this flow)."""
         # Dismiss keyboard if needed
         self.device.press_back()
         time.sleep(0.3)
 
-        send_elem = self.device.find_element(self.app_selectors["send_button"])
+        send_elem = self.device.find_element(self.app_selectors["send_button"], require_clickable=True)
         if not send_elem:
             self.consecutive_failures += 1
             return ActionResult(False, "like", "Send button not found")
@@ -142,16 +186,11 @@ class ActionExecutor:
         """Dismiss common popups (match, upsell, etc.)."""
         time.sleep(0.8)
         for sel in DISMISS_SELECTORS:
-            elem = self.device.find_element([sel])
+            elem = self.device.find_element([sel], require_clickable=True)
             if elem:
                 self.device.human_tap(elem["bounds"])
                 time.sleep(0.3)
                 break
-
-    def _ensure_agent_alive(self) -> None:
-        """Ensure atx-agent is running (HyperOS kills it)."""
-        if not self.device.ensure_atx_agent_running():
-            raise RuntimeError("uiautomator2 agent died. Reconnect ADB and restart.")
 
     def should_abort_auto_mode(self) -> bool:
         """Check if auto mode should abort due to consecutive failures."""

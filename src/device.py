@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import atexit
 import random
+import re
 import signal
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -39,7 +41,11 @@ class DeviceManager:
         return self.d
 
     def connect_wireless(self, ip: str, port: int = 5555) -> u2.Device:
-        """Connect via Wireless ADB."""
+        """Connect via Wireless ADB. Runs `adb connect` first for macOS compatibility."""
+        try:
+            subprocess.run(["adb", "connect", f"{ip}:{port}"], check=False, capture_output=True, timeout=10)
+        except Exception:
+            pass  # Non-fatal, u2.connect might still work
         self.d = u2.connect(f"{ip}:{port}")
         self._setup_hooks()
         return self.d
@@ -69,13 +75,13 @@ class DeviceManager:
         info = self.d.info
         return DeviceInfo(
             serial=info.get("serial", "unknown"),
-            width=info["displayWidth"],
-            height=info["displayHeight"],
-            dpi=info["displayDensity"],
+            width=info.get("displayWidth", 0),
+            height=info.get("displayHeight", 0),
+            dpi=info.get("displayDensity", 0),
         )
 
     def run_setup_check(self, ollama_url: str, model_name: str) -> dict[str, Any]:
-        """Run 4-point diagnostic check."""
+        """Run 4-point diagnostic check. Returns results even if ADB fails (for offline --setup-check)."""
         results = {
             "adb_connected": False,
             "uiautomator2_responsive": False,
@@ -86,48 +92,47 @@ class DeviceManager:
             "errors": [],
         }
 
-        if not self.d:
-            results["errors"].append("Device not connected")
-            return results
-
         # 1. ADB connectivity
-        try:
-            self.d.info
-            results["adb_connected"] = True
-        except Exception as e:
-            results["errors"].append(f"ADB check failed: {e}")
-            return results
+        adb_ok = False
+        if self.d:
+            try:
+                self.d.info
+                results["adb_connected"] = True
+                adb_ok = True
+            except Exception as e:
+                results["errors"].append(f"ADB check failed: {e}")
 
         # 2. uiautomator2 agent + screen size
-        try:
-            info = self.d.info
-            results["uiautomator2_responsive"] = True
-            results["screen_size"] = f"{info['displayWidth']}x{info['displayHeight']}"
-        except Exception as e:
-            results["errors"].append(f"uiautomator2 check failed: {e}")
+        if adb_ok:
+            try:
+                info = self.d.info
+                results["uiautomator2_responsive"] = True
+                results["screen_size"] = f"{info.get('displayWidth', '?')}x{info.get('displayHeight', '?')}"
+            except Exception as e:
+                results["errors"].append(f"uiautomator2 check failed: {e}")
 
         # 3. Tap injection permission test (HyperOS INJECT_EVENTS)
-        try:
-            # Try a harmless tap at very corner (5,5) - unlikely to hit real UI
-            w, h = self.d.window_size()
-            test_x, test_y = min(5, w - 1), min(5, h - 1)
-            self.d.click(test_x, test_y)
-            results["tap_injection_works"] = True
-        except u2.Uiautomator2Error as e:
-            if "INJECT_EVENTS" in str(e) or "SecurityException" in str(e):
-                results["errors"].append(
-                    "HyperOS tap injection blocked. Fix:\n"
-                    "  1. Settings > Developer options\n"
-                    "  2. Enable 'USB debugging (Security settings)'\n"
-                    "  3. Enable 'Install via USB'\n"
-                    "  4. Restart phone and reconnect ADB"
-                )
-            else:
-                results["errors"].append(f"Tap test failed: {e}")
-        except Exception as e:
-            results["errors"].append(f"Tap test failed: {e}")
+        if adb_ok:
+            try:
+                # Try a harmless tap at very corner (5,5) - unlikely to hit real UI
+                w, h = self.d.window_size()
+                test_x, test_y = min(5, w - 1), min(5, h - 1)
+                self.d.click(test_x, test_y)
+                results["tap_injection_works"] = True
+            except Exception as e:
+                err_str = str(e)
+                if "INJECT_EVENTS" in err_str or "SecurityException" in err_str:
+                    results["errors"].append(
+                        "HyperOS tap injection blocked. Fix:\n"
+                        "  1. Settings > Developer options\n"
+                        "  2. Enable 'USB debugging (Security settings)'\n"
+                        "  3. Enable 'Install via USB'\n"
+                        "  4. Restart phone and reconnect ADB"
+                    )
+                else:
+                    results["errors"].append(f"Tap test failed: {e}")
 
-        # 4. Ollama connectivity
+        # 4. Ollama connectivity (works offline, doesn't need ADB)
         try:
             import requests
             base_url = ollama_url.replace('/api/chat', '')
@@ -149,8 +154,17 @@ class DeviceManager:
 
         return results
 
-    def find_element(self, selector_cfg: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
-        """Find element by priority selectors, return bounds dict."""
+    def find_element(self, selector_cfg: list[dict[str, Any]], require_clickable: bool = True) -> Optional[dict[str, Any]]:
+        """
+        Find element by priority selectors.
+        
+        Iterates through selector_cfg in order (priority), scanning entire tree for each rule.
+        This ensures rule #1 is exhausted before falling back to rule #2.
+        
+        Args:
+            selector_cfg: List of selector criteria dicts (resource_id, content_desc_contains, text_contains, class)
+            require_clickable: If True, only match nodes with clickable="true". Set False for text/input fields.
+        """
         if not self.d:
             return None
 
@@ -171,37 +185,45 @@ class DeviceManager:
                     return False
             if "class" in criteria and node.get("class") != criteria["class"]:
                 return False
+            if require_clickable and node.get("clickable", "false") != "true":
+                return False
             return True
 
         def parse_bounds(bounds_str: str) -> tuple[int, int, int, int]:
-            # bounds format: "[x1,y1][x2,y2]"
-            import re
             match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds_str)
             if match:
                 return tuple(map(int, match.groups()))
             return (0, 0, 0, 0)
 
-        def search_nodes(node: ET.Element):
-            for criteria in selector_cfg:
+        def search_nodes_for_criteria(criteria: dict[str, Any]) -> Optional[dict[str, Any]]:
+            """Search entire tree for a single criteria."""
+            def dfs(node: ET.Element) -> Optional[dict[str, Any]]:
                 if match_node(node, criteria):
                     bounds_str = node.get("bounds", "")
                     if bounds_str:
                         x1, y1, x2, y2 = parse_bounds(bounds_str)
-                        return {
-                            "bounds": (x1, y1, x2, y2),
-                            "center": ((x1 + x2) // 2, (y1 + y2) // 2),
-                            "resource_id": node.get("resource-id"),
-                            "content_desc": node.get("content-desc"),
-                            "text": node.get("text"),
-                            "class": node.get("class"),
-                        }
-            for child in node:
-                result = search_nodes(child)
-                if result:
-                    return result
-            return None
+                        if x2 > x1 and y2 > y1:  # Valid non-zero bounds
+                            return {
+                                "bounds": (x1, y1, x2, y2),
+                                "center": ((x1 + x2) // 2, (y1 + y2) // 2),
+                                "resource_id": node.get("resource-id"),
+                                "content_desc": node.get("content-desc"),
+                                "text": node.get("text"),
+                                "class": node.get("class"),
+                            }
+                for child in node:
+                    result = dfs(child)
+                    if result:
+                        return result
+                return None
+            return dfs(root)
 
-        return search_nodes(root)
+        # Priority order: try each selector rule across entire tree before next rule
+        for criteria in selector_cfg:
+            result = search_nodes_for_criteria(criteria)
+            if result:
+                return result
+        return None
 
     def human_tap(self, bounds: tuple[int, int, int, int], jitter_px: Optional[int] = None) -> bool:
         """Tap center of bounds with random jitter clamped inside element."""
@@ -310,19 +332,20 @@ class DeviceManager:
         except Exception:
             pass
 
-    def ensure_atx_agent_running(self) -> bool:
-        """Check and restart atx-agent if HyperOS killed it."""
+    def ensure_agent_responsive(self) -> bool:
+        """Check uiautomator2 agent is alive by querying window_size(). Reconnects on failure."""
         if not self.d:
             return False
         try:
-            # This will raise if agent not running
-            self.d.agent_alive
+            self.d.window_size()
             return True
         except Exception:
             try:
-                self.d.service("atx-agent").start()
+                # Try to reconnect
+                self.d = u2.connect()
                 time.sleep(1)
-                return self.d.agent_alive
+                self.d.window_size()
+                return True
             except Exception:
                 return False
 

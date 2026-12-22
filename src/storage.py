@@ -80,10 +80,10 @@ class Storage:
             conn.close()
 
     def has_seen_profile(self, profile_hash: str) -> bool:
-        """Check if profile was already processed."""
+        """Check if profile was already processed (only counts actual likes/passes, not dry_run/skip/failed)."""
         with self._conn() as conn:
             cursor = conn.execute(
-                "SELECT 1 FROM profile_logs WHERE profile_hash = ? LIMIT 1",
+                "SELECT 1 FROM profile_logs WHERE profile_hash = ? AND user_action IN ('like', 'pass') LIMIT 1",
                 (profile_hash,)
             )
             return cursor.fetchone() is not None

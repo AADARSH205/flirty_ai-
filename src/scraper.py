@@ -35,8 +35,9 @@ class ProfileScraper:
         self.ignore_texts = set(app_selectors.get("ignore_texts", []))
 
     def scrape_profile(self) -> ScrapedProfile:
-        """Scrape current profile with multi-scroll."""
-        all_texts = set()
+        """Scrape current profile with multi-scroll. Preserves top-to-bottom visual order."""
+        all_texts = []  # List to preserve order
+        seen_texts = set()  # For deduplication while preserving order
         all_images_b64 = []
         prev_text_hash = ""
         stable_count = 0
@@ -47,15 +48,19 @@ class ProfileScraper:
             img_b64 = self._compress_image(screenshot)
             all_images_b64.append(img_b64)
 
-            # Extract text from current hierarchy
+            # Extract text from current hierarchy (in visual order)
             hierarchy = self.device.dump_hierarchy()
-            texts = self._extract_texts(hierarchy)
+            texts = self._extract_texts_ordered(hierarchy)
             
+            # Deduplicate while preserving order
+            for text in texts:
+                if text not in seen_texts:
+                    seen_texts.add(text)
+                    all_texts.append(text)
+
             # Create hash of extracted texts only (ignores dynamic UI chrome)
             current_text_hash = hashlib.sha256("\n".join(sorted(texts)).encode()).hexdigest()[:16]
             
-            all_texts.update(texts)
-
             # Compute text hash to detect end of profile (more stable than full XML)
             if current_text_hash == prev_text_hash:
                 stable_count += 1
@@ -74,29 +79,28 @@ class ProfileScraper:
                 time.sleep(dwell)
                 self.device.human_scroll_down()
 
-        # Create profile hash from combined texts
+        # Create profile hash from combined texts (sorted for consistent hash)
         profile_text = "\n".join(sorted(all_texts))
         profile_hash = hashlib.sha256(profile_text.encode()).hexdigest()[:16]
 
         return ScrapedProfile(
-            texts=sorted(all_texts),
+            texts=all_texts,  # Preserve visual order
             images_b64=all_images_b64[:self.config.ollama.max_images],
             profile_hash=profile_hash,
             raw_xml=hierarchy,
         )
 
-    def _extract_texts(self, hierarchy: str) -> set[str]:
-        """Extract deduplicated text/content-desc from hierarchy, filtering ignore list."""
-        texts = set()
+    def _extract_texts_ordered(self, hierarchy: str) -> list[str]:
+        """Extract text/content-desc from hierarchy in top-to-bottom visual order."""
+        texts = []
         root = ET.fromstring(hierarchy)
 
         def visit(node: ET.Element):
             for attr in ("text", "content-desc"):
                 val = node.get(attr, "").strip()
                 if val and val not in self.ignore_texts and len(val) > 1:
-                    # Filter out very short or likely UI chrome
                     if not self._is_ui_chrome(val):
-                        texts.add(val)
+                        texts.append(val)
             for child in node:
                 visit(child)
 
