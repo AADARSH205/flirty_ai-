@@ -101,6 +101,8 @@ class DeviceManager:
                 adb_ok = True
             except Exception as e:
                 results["errors"].append(f"ADB check failed: {e}")
+        else:
+            results["errors"].append("Device not connected")
 
         # 2. uiautomator2 agent + screen size
         if adb_ok:
@@ -210,6 +212,7 @@ class DeviceManager:
                                 "content_desc": node.get("content-desc"),
                                 "text": node.get("text"),
                                 "class": node.get("class"),
+                                "clickable": node.get("clickable", "false") == "true",
                             }
                 for child in node:
                     result = dfs(child)

@@ -76,6 +76,9 @@ def load_config(config_path: Path, selectors_path: Path) -> tuple[Config, dict[s
         opener_vibe=raw_config.get("opener_vibe", "").strip(),
     )
 
+    # Validate selectors for the app
+    get_app_selectors(selectors, app)
+
     return config, selectors
 
 

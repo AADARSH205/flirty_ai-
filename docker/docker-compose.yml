@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # Main dating-copilot service
+  dating-copilot:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: dating-copilot
+    volumes:
+      # Config files
+      - ../config.yaml:/app/config.yaml:ro
+      - ../selectors.yaml:/app/selectors.yaml:ro
+      # Data persistence
+      - ../data:/app/data
+      - ../logs:/app/logs
+      # ADB socket (for USB devices on Linux)
+      - /dev/bus/usb:/dev/bus/usb
+    devices:
+      # USB device access (Linux)
+      - /dev/bus/usb:/dev/bus/usb
+    environment:
+      - PYTHONUNBUFFERED=1
+      - ADB_SERVER_SOCKET=tcp:host.docker.internal:5037
+    # For macOS host, use host networking for ADB
+    network_mode: "host"
+    # For Linux, use bridge networking with ADB forwarding
+    # network_mode: bridge
+    # ports:
+    #   - "5037:5037"  # ADB server
+    #   - "8080:8080"  # Dashboard (future)
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    command: ["--help"]
+
+  # Ollama service (run locally on host, not in container)
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: ollama
+  #   volumes:
+  #     - ollama_data:/root/.ollama
+  #   ports:
+  #     - "11434:11434"
+  #   restart: unless-stopped
+  #   deploy:
+  #     resources:
+  #       reservations:
+  #         devices:
+  #           - driver: nvidia
+  #             count: 1
+  #             capabilities: [gpu]
+
+  # Android emulator (for CI/testing)
+  # android-emulator:
+  #   image: budtmo/docker-android:emulator-14
+  #   container_name: android-emulator
+  #   privileged: true
+  #   ports:
+  #     - "6080:6080"  # noVNC
+  #     - "5555:5555"  # ADB
+  #   environment:
+  #     - DEVICE=Samsung Galaxy S23
+  #     - API_LEVEL=34
+  #     - ARCH=x86_64
+  #   volumes:
+  #     - android_data:/data
+  #   restart: unless-stopped
+
+volumes:
+  ollama_data:
+  android_data:
+
+networks:
+  default:
+    name: dating-copilot-network

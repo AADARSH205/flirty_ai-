@@ -4,22 +4,51 @@ __pycache__/
 *$py.class
 .venv/
 venv/
+env/
 .env
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
 
 # IDE
 .vscode/
 .idea/
 *.swp
 *.swo
+*~
 
 # Data
 data/history.db
 data/*.db
+data/*.db-wal
+data/*.db-shm
 debug_overlay.png
+*.log
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Logs
-*.log
+# Build
+dist/
+build/
+*.egg-info/
+pip-wheel-metadata/
+
+# Docker
+.docker/
+
+# Coverage
+.coverage.*
+coverage.xml
+
+# Type checking
+.mypy_cache/
+*.pyi
+
+# Temporary
+tmp/
+temp/
+*.tmp
