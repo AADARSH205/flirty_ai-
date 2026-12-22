@@ -1,0 +1,91 @@
+# dating-copilot UI Selectors
+# Externalized button matching rules for Hinge & Bumble
+# Supports priority matching by resource_ids, content_desc_contains, text_contains
+# First match in the list wins
+
+hinge:
+  like_button:
+    - resource_id: "com.hinge.app:id/like_button"
+    - content_desc_contains: "Like"
+    - text_contains: "Like"
+  pass_button:
+    - resource_id: "com.hinge.app:id/pass_button"
+    - content_desc_contains: "Pass"
+    - text_contains: "Pass"
+    - resource_id: "com.hinge.app:id/skip_button"
+    - content_desc_contains: "Skip"
+    - text_contains: "Skip"
+  comment_input:
+    - resource_id: "com.hinge.app:id/comment_input"
+    - class: "android.widget.EditText"
+    - content_desc_contains: "Add a comment"
+  send_button:
+    - resource_id: "com.hinge.app:id/send_button"
+    - content_desc_contains: "Send"
+    - text_contains: "Send"
+  ignore_texts:
+    - "Discover"
+    - "Standouts"
+    - "Matches"
+    - "Likes You"
+    - "Messages"
+    - "Settings"
+    - "Profile"
+    - "Boost"
+    - "Premium"
+    - "HingeX"
+    - "Most Compatible"
+    - "We think you should meet"
+    - "New"
+    - "Updated"
+    - "Just joined"
+    - "Active now"
+    - "Online"
+    - "Verified"
+    - "Selfie verified"
+    - "Video chat"
+    - "Voice prompt"
+    - "Audio prompt"
+
+bumble:
+  like_button:
+    - resource_id: "com.bumble.app:id/like_button"
+    - content_desc_contains: "Like"
+    - text_contains: "Like"
+    - resource_id: "com.bumble.app:id/right_swipe_button"
+  pass_button:
+    - resource_id: "com.bumble.app:id/pass_button"
+    - content_desc_contains: "Pass"
+    - text_contains: "Pass"
+    - resource_id: "com.bumble.app:id/left_swipe_button"
+    - content_desc_contains: "Nope"
+    - text_contains: "Nope"
+  comment_input:
+    - resource_id: "com.bumble.app:id/comment_input"
+    - class: "android.widget.EditText"
+    - content_desc_contains: "Add a comment"
+  send_button:
+    - resource_id: "com.bumble.app:id/send_button"
+    - content_desc_contains: "Send"
+    - text_contains: "Send"
+  ignore_texts:
+    - "Discover"
+    - "Matches"
+    - "Messages"
+    - "Profile"
+    - "Settings"
+    - "Boost"
+    - "Premium"
+    - "Spotlight"
+    - "SuperSwipe"
+    - "Bumble Boost"
+    - "Bumble Premium"
+    - "New"
+    - "Updated"
+    - "Just joined"
+    - "Active now"
+    - "Online"
+    - "Verified"
+    - "Video chat"
+    - "Voice prompt"
+    - "Audio prompt"

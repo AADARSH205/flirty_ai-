@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Data
+data/history.db
+data/*.db
+debug_overlay.png
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

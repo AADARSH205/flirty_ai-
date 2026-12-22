@@ -1,0 +1,36 @@
+# dating-copilot Configuration
+# All settings can be overridden via CLI flags (--app, --mode, etc.)
+
+app: "hinge"                     # "hinge" or "bumble"
+
+ollama:
+  url: "http://localhost:11434/api/chat"
+  model: "qwen3-vl:4b-instruct"
+  timeout_sec: 90
+  max_images: 2
+  image_max_width: 720
+  image_jpeg_quality: 75
+
+scraping:
+  scroll_steps: 3
+  scroll_dwell_min_sec: 1.2
+  scroll_dwell_max_sec: 2.5
+
+safety:
+  daily_action_limit: 25
+  min_auto_score: 7
+  tap_jitter_px: 18
+  between_profile_min_sec: 8.0
+  between_profile_max_sec: 20.0
+  break_every_n_actions: 10
+  break_duration_sec: 120
+
+preferences: |
+  - Prefer profiles with thoughtful prompts, humor, food, travel, or active hobbies.
+  - Pass on blank bios, single-word prompts, or Instagram-promotion-only accounts.
+
+opener_vibe: |
+  - Casual, witty, grounded, and natural.
+  - Strictly 1 short sentence (under 18 words).
+  - Reference a concrete detail from her prompt or photo.
+  - Never use "hey", generic pickup lines, physical-only compliments, or forced emojis.
