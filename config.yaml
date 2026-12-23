@@ -15,6 +15,7 @@ scraping:
   scroll_steps: 3
   scroll_dwell_min_sec: 1.2
   scroll_dwell_max_sec: 2.5
+  use_ocr: false  # Enable Tesseract OCR for photo text extraction (requires tesseract installed)
 
 safety:
   daily_action_limit: 25

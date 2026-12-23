@@ -22,6 +22,7 @@ class ScrapingConfig:
     scroll_steps: int = 3
     scroll_dwell_min_sec: float = 1.2
     scroll_dwell_max_sec: float = 2.5
+    use_ocr: bool = False
 
 
 @dataclass
@@ -86,6 +87,8 @@ def get_app_selectors(selectors: dict[str, Any], app: str) -> dict[str, Any]:
     """Get selectors for the current app with validation."""
     app_selectors = selectors.get(app, {})
     required_keys = ["like_button", "pass_button", "comment_input", "send_button", "ignore_texts"]
+    # prompt_heart_button is optional (Hinge-specific)
+    optional_keys = ["prompt_heart_button"]
     for key in required_keys:
         if key not in app_selectors:
             raise ValueError(f"Missing required selector key '{key}' for app '{app}'")

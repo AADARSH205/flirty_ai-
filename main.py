@@ -76,6 +76,50 @@ def run_stats(storage: Storage) -> int:
     return 0
 
 
+def run_single_dry_run(
+    device: DeviceManager,
+    config,
+    scraper: ProfileScraper,
+    ai_engine: AIEngine,
+    storage: Storage,
+) -> int:
+    """Run a single dry-run scan and exit (for non-interactive mode)."""
+    console.print("[dim]Scanning profile...[/dim]")
+    start_time = time.time()
+    profile = scraper.scrape_profile()
+
+    # Check deduplication
+    is_duplicate = storage.has_seen_profile(profile.profile_hash)
+    if is_duplicate:
+        console.print("[yellow]⚠ Profile already seen (duplicate hash)[/yellow]")
+
+    # AI Analysis
+    console.print("[dim]Analyzing with Ollama...[/dim]")
+    ai_result = ai_engine.analyze_profile(profile)
+    latency_ms = int((time.time() - start_time) * 1000)
+
+    # Display result
+    decision_color = "green" if ai_result.decision == "like" else "red"
+    panel_content = (
+        f"[bold]Decision:[/bold] [{decision_color}]{ai_result.decision.upper()}[/{decision_color}]\n"
+        f"[bold]Fit Score:[/bold] {ai_result.fit_score}/10\n"
+        f"[bold]Reason:[/bold] {ai_result.reason}\n"
+        f"[bold]Hook:[/bold] {ai_result.hook_used}\n\n"
+        f"[bold]Openers:[/bold]\n"
+    )
+    for i, opener in enumerate(ai_result.openers, 1):
+        panel_content += f"  [{i}] {opener}\n"
+
+    console.print(Panel(panel_content.strip(), title="📋 Analysis", border_style=decision_color))
+    console.print("[yellow]DRY RUN - No actions executed[/yellow]")
+
+    storage.log_profile(
+        config.app, "copilot", profile.profile_hash, ai_result.fit_score,
+        ai_result.decision, "dry_run", ai_result.hook_used, "", latency_ms, profile.texts
+    )
+    return 0
+
+
 def run_copilot_mode(
     device: DeviceManager,
     config,
@@ -87,6 +131,13 @@ def run_copilot_mode(
     dry_run: bool = False,
 ) -> int:
     """Interactive Copilot mode loop."""
+    import sys
+    
+    # Handle non-interactive stdin (e.g., timeout, pipes)
+    if dry_run and not sys.stdin.isatty():
+        console.print("[dim]Non-interactive dry-run: scanning one profile and exiting[/dim]")
+        return run_single_dry_run(device, config, scraper, ai_engine, storage)
+
     console.print("\n[bold green]COPILOT MODE[/bold green] - Press Enter to scan, [q] to quit\n")
 
     while True:
@@ -192,7 +243,7 @@ def run_copilot_mode(
                 if action in ("1", "2", "3") and not is_duplicate:
                     idx = int(action) - 1
                     opener = ai_result.openers[idx]
-                    result = executor.execute_like_with_opener(opener, auto_send=False)
+                    result = executor.execute_like_with_opener(opener, auto_send=False, hook_used=ai_result.hook_used)
                     storage.log_profile(
                         config.app, "copilot", profile.profile_hash, ai_result.fit_score,
                         ai_result.decision, "like" if result.success else "failed",
@@ -286,7 +337,7 @@ def run_auto_mode(
                 console.print(f"  [green]Above threshold, liking with opener[/green]")
                 if not dry_run:
                     opener = ai_result.openers[0]  # Use first opener in auto mode
-                    result = executor.execute_like_with_opener(opener, auto_send=True)
+                    result = executor.execute_like_with_opener(opener, auto_send=True, hook_used=ai_result.hook_used)
                     if not result.success:
                         console.print(f"  [red]Failed: {result.message}[/red]")
                         if executor.should_abort_auto_mode():

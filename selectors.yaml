@@ -15,6 +15,15 @@ hinge:
     - content_desc_contains: "Like"
     # Priority 3: Text (fallback - but risky, can match bio text like "I like dogs")
     # - text_contains: "Like"  # COMMENTED OUT: too risky, matches bio text
+  
+  # Prompt-specific heart buttons (for targeted likes on specific prompts/photos)
+  # Run `python main.py --inspect` on a Hinge profile to find these
+  prompt_heart_button:
+    - resource_id: "co.hinge.app:id/prompt_heart_button"
+    - resource_id: "co.hinge.app:id/photo_heart_button"
+    - content_desc_contains: "Like this prompt"
+    - content_desc_contains: "Like this photo"
+    - content_desc_contains: "Heart"
   pass_button:
     - resource_id: "co.hinge.app:id/pass_button"
     - content_desc_contains: "Pass"

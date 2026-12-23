@@ -13,6 +13,13 @@ from typing import Any
 
 from PIL import Image
 
+# Optional OCR import
+try:
+    import pytesseract
+    HAS_TESSERACT = True
+except ImportError:
+    HAS_TESSERACT = False
+
 from .config_loader import Config, ScrapingConfig
 from .device import DeviceManager
 
@@ -33,6 +40,7 @@ class ProfileScraper:
         self.config = config
         self.scraping_cfg = config.scraping
         self.ignore_texts = set(app_selectors.get("ignore_texts", []))
+        self.use_ocr = getattr(config, 'use_ocr', False) and HAS_TESSERACT
 
     def scrape_profile(self) -> ScrapedProfile:
         """Scrape current profile with multi-scroll. Preserves top-to-bottom visual order."""
@@ -51,6 +59,14 @@ class ProfileScraper:
             # Extract text from current hierarchy (in visual order)
             hierarchy = self.device.dump_hierarchy()
             texts = self._extract_texts_ordered(hierarchy)
+            
+            # Also extract text from screenshot using OCR if enabled
+            if self.use_ocr:
+                ocr_texts = self._extract_texts_ocr(screenshot)
+                for text in ocr_texts:
+                    if text not in seen_texts:
+                        seen_texts.add(text)
+                        texts.append(text)
             
             # Deduplicate while preserving order
             for text in texts:
@@ -106,6 +122,37 @@ class ProfileScraper:
 
         visit(root)
         return texts
+
+    def _extract_texts_ocr(self, image: Image.Image) -> list[str]:
+        """Extract text from screenshot using Tesseract OCR."""
+        if not self.use_ocr:
+            return []
+        
+        try:
+            # Preprocess image for better OCR
+            # Convert to grayscale
+            gray = image.convert('L')
+            # Increase contrast
+            from PIL import ImageEnhance
+            enhancer = ImageEnhance.Contrast(gray)
+            gray = enhancer.enhance(2.0)
+            # Resize for better OCR (2x)
+            gray = gray.resize((gray.width * 2, gray.height * 2), Image.Resampling.LANCZOS)
+            
+            # Run OCR
+            text = pytesseract.image_to_string(gray, config='--psm 6')
+            
+            # Parse and clean OCR results
+            lines = [line.strip() for line in text.split('\n') if line.strip()]
+            valid_texts = []
+            for line in lines:
+                if len(line) > 2 and line not in self.ignore_texts:
+                    if not self._is_ui_chrome(line):
+                        valid_texts.append(line)
+            return valid_texts
+        except Exception:
+            # OCR failed silently
+            return []
 
     def _is_ui_chrome(self, text: str) -> bool:
         """Heuristic to filter out UI chrome text."""
