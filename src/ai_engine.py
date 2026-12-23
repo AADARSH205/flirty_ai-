@@ -116,17 +116,22 @@ class AIEngine:
             raise RuntimeError(f"Opener regeneration failed: {e}")
 
     def _build_prompt(self, profile: ScrapedProfile) -> str:
-        """Build the VLM prompt with profile text and preferences."""
+        """Build the VLM prompt with profile text, preferences, and few-shot examples."""
         profile_text = "\n".join(profile.texts) if profile.texts else "(no text extracted)"
         min_auto_score = self.config.safety.min_auto_score
 
-        return f"""You are a dating app assistant analyzing a profile for Hinge/Bumble.
+        # Few-shot examples for better VLM output quality
+        few_shot_examples = self._get_few_shot_examples()
+
+        prompt = f"""You are a dating app assistant analyzing a profile for Hinge/Bumble.
 
 USER PREFERENCES:
 {self.config.preferences or "(none)"}
 
 OPENER VIBE RULES:
 {self.config.opener_vibe or "(none)"}
+
+{few_shot_examples}
 
 PROFILE CONTENT:
 {profile_text}
@@ -141,7 +146,7 @@ Analyze this profile and respond with STRICT JSON only (no markdown, no extra te
   "openers": [
     "Option 1 (playful/light, under 18 words, references concrete detail)",
     "Option 2 (curious/observational, under 18 words, references concrete detail)",
-    "Option 3 (short & punchy, under 18 words, references concrete detail)"
+    "Option 3 (short & punchy, under 18 words, references concrete detail")
   ]
 }}
 
@@ -150,6 +155,56 @@ Rules:
 - fit_score: 1-10 based on preferences match
 - hook_used: Must be a SPECIFIC detail from profile (not generic)
 - openers: Exactly 3, each under 18 words, NO "hey", NO generic pickup lines, NO physical-only compliments, NO forced emojis"""
+        return prompt
+
+    def _get_few_shot_examples(self) -> str:
+        """Return few-shot examples for better VLM output quality."""
+        return """EXAMPLES:
+
+Example 1 - Travel Profile:
+PROFILE: "Prompt: Two truths and a lie\nAnswer: I've visited 30 countries\nPrompt: My simple pleasures\nAnswer: Coffee at sunrise"
+ANALYSIS:
+{{
+  "decision": "like",
+  "fit_score": 8,
+  "reason": "Travel enthusiast with concrete detail about 30 countries",
+  "hook_used": "visited 30 countries",
+  "openers": [
+    "30 countries is impressive! Which one surprised you most?",
+    "Coffee at sunrise sounds perfect. Where was the best sunrise?",
+    "Travel buddy needed for country #31?"
+  ]
+}}
+
+Example 2 - Foodie Profile:
+PROFILE: "Prompt: My simple pleasures\nAnswer: Making fresh pasta on Sundays\nPrompt: Ideal Sunday\nAnswer: Farmers market then cooking"
+ANALYSIS:
+{{
+  "decision": "like",
+  "fit_score": 7,
+  "reason": "Foodie with specific cooking hobby",
+  "hook_used": "making fresh pasta on Sundays",
+  "openers": [
+    "Fresh pasta on Sundays? I'm impressed. What's your signature shape?",
+    "Farmers market + cooking = perfect Sunday. What's in season?",
+    "Pasta pro! What's your go-to sauce?"
+  ]
+}}
+
+Example 3 - Low Effort Profile:
+PROFILE: "Prompt: Two truths and a lie\nAnswer: I like dogs\nPrompt: My simple pleasures\nAnswer: Netflix"
+ANALYSIS:
+{{
+  "decision": "pass",
+  "fit_score": 3,
+  "reason": "Generic answers with no concrete details",
+  "hook_used": "generic answers",
+  "openers": [
+    "Great profile! What's your favorite part about it?",
+    "Nice! What's your ideal weekend look like?",
+    "Cool! What are you passionate about?"
+  ]
+}}"""
 
     def _build_regenerate_prompt(self, profile: ScrapedProfile, previous: AIResult, tweak: str) -> str:
         """Build prompt for opener regeneration."""
