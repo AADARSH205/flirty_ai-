@@ -97,6 +97,25 @@ class Storage:
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_match_status ON match_logs(status)
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ab_test_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    test_name TEXT NOT NULL,
+                    variant_name TEXT NOT NULL,
+                    profile_hash TEXT NOT NULL,
+                    opener_used TEXT,
+                    user_action TEXT,
+                    latency_ms INTEGER,
+                    hook_used TEXT,
+                    timestamp TEXT NOT NULL,
+                    fit_score INTEGER,
+                    ai_decision TEXT,
+                    success INTEGER DEFAULT 0
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_ab_test_name ON ab_test_results(test_name)
+            """)
             conn.commit()
 
     @contextmanager
