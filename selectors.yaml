@@ -1,10 +1,11 @@
 # dating-copilot UI Selectors
-# Externalized button matching rules for Hinge & Bumble
+# Externalized button matching rules for Hinge, Bumble & Tinder
 # Supports priority matching by resource_ids, content_desc_contains, text_contains
 # First match in the list wins
-# 
+#
 # IMPORTANT: Hinge's Android package is "co.hinge.app" (NOT com.hinge.app)
 # Bumble's package is "com.bumble.app"
+# Tinder's package is "com.tinder" (varies by install source)
 # Run `python main.py --inspect` on your device to capture exact IDs and content-desc strings
 
 hinge:
@@ -15,7 +16,7 @@ hinge:
     - content_desc_contains: "Like"
     # Priority 3: Text (fallback - but risky, can match bio text like "I like dogs")
     # - text_contains: "Like"  # COMMENTED OUT: too risky, matches bio text
-  
+
   # Prompt-specific heart buttons (for targeted likes on specific prompts/photos)
   # Run `python main.py --inspect` on a Hinge profile to find these
   prompt_heart_button:
@@ -105,3 +106,50 @@ bumble:
     - "Video chat"
     - "Voice prompt"
     - "Audio prompt"
+
+tinder:
+  # Tinder's package: com.tinder (varies by install source)
+  # On Discovery, Tinder uses swipe gestures, not like/pass buttons
+  like_button:
+    # Swipe right on profile area (coordinates derived from bounds)
+    # Fallback for "Super Like" button if available
+    - content_desc_contains: "Swipe right"
+    - text_contains: "Super Like"
+  pass_button:
+    # Swipe left on profile area (coordinates derived from bounds)
+    - content_desc_contains: "Swipe left"
+    - text_contains: "Nope"
+  prompt_heart_button: []  # Not used in Tinder
+  comment_input:
+    # Tinder's message input field (appears after match)
+    - resource_id: "com.tinder:id/send_message_input"
+    - class: "android.widget.EditText"
+    - content_desc_contains: "Type a message"
+  send_button:
+    # Send button in message composer
+    - resource_id: "com.tinder:id/message_send_button"
+    - content_desc_contains: "Send"
+    - text_contains: "Send"
+  ignore_texts:
+    - "Discover"
+    - "Matches"
+    - "Messages"
+    - "Profile"
+    - "Settings"
+    - "Premium"
+    - "Boost"
+    - "Tinder Plus"
+    - "Tinder Gold"
+    - "Tinder X"
+    - "Super Like"
+    - "Super Boost"
+    - "New"
+    - "Updated"
+    - "Just joined"
+    - "Active now"
+    - "Online"
+    - "Verified"
+    - "Video chat"
+    - "Voice prompt"
+    - "Audio prompt"
+    - "It's a Match!"

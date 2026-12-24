@@ -339,7 +339,7 @@ def run_reset(storage: Storage, *, full: bool, data_dir: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="dating-copilot: Local AI dating assistant for Hinge & Bumble",
+        description="dating-copilot: Local AI dating assistant for Hinge, Bumble & Tinder",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -352,7 +352,7 @@ Examples:
   python main.py --stats                  # Show statistics (offline)
         """
     )
-    parser.add_argument("--app", choices=["hinge", "bumble"], help="Target app (overrides config)")
+    parser.add_argument("--app", choices=["hinge", "bumble", "tinder"], help="Target app (overrides config)")
     parser.add_argument("--mode", choices=["copilot", "auto"], default="copilot", help="Operation mode")
     parser.add_argument("--dry-run", action="store_true", help="Analyze only, no taps")
     parser.add_argument("--inspect", action="store_true", help="Run UI inspector")

@@ -59,7 +59,7 @@ dating-copilot/
 
 ### `config.yaml`
 ```yaml
-app: "hinge"                     # "hinge" or "bumble"
+app: "hinge"                     # "hinge", "bumble", or "tinder"
 ollama:
   url: "http://localhost:11434/api/chat"
   model: "qwen3-vl:4b-instruct"
@@ -94,7 +94,7 @@ opener_vibe: |
 ```
 
 ### `selectors.yaml`
-Externalize all button matching rules for both `hinge` and `bumble` so UI updates never require Python edits. Support priority matching by `resource_ids`, `content_desc_contains`, and `text_contains` for:
+Externalize all button matching rules for `hinge`, `bumble` and `tinder` so UI updates never require Python edits. Support priority matching by `resource_ids`, `content_desc_contains`, and `text_contains` for:
 - `like_button`
 - `pass_button`
 - `comment_input` (e.g., `android.widget.EditText`)
@@ -157,7 +157,7 @@ Externalize all button matching rules for both `hinge` and `bumble` so UI update
 
 ### `main.py` (CLI Interface)
 Support all flags cleanly via `argparse`:
-- `--app hinge|bumble` (overrides `config.yaml`)
+- `--app hinge|bumble|tinder` (overrides `config.yaml`)
 - `--mode copilot|auto` (default: `copilot`)
 - `--dry-run` (scrape, analyze, display, and log without tapping Like/Pass)
 - `--inspect` (run UI inspector + save `debug_overlay.png`)

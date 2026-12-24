@@ -10,7 +10,7 @@ Main configuration container.
 ```python
 @dataclass
 class Config:
-    app: str = "hinge"                    # "hinge" or "bumble"
+    app: str = "hinge"                    # "hinge", "bumble", or "tinder"
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     scraping: ScrapingConfig = field(default_factory=ScrapingConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
@@ -409,7 +409,7 @@ python main.py [OPTIONS]
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--app {hinge,bumble}` | Target app (overrides config) | config.yaml |
+| `--app {hinge,bumble,tinder}` | Target app (overrides config) | config.yaml |
 | `--mode {copilot,auto}` | Operation mode | copilot |
 | `--dry-run` | Analyze only, no taps | False |
 | `--inspect` | Run UI inspector + save debug_overlay.png | False |
@@ -442,7 +442,7 @@ python main.py [OPTIONS]
 ### `config.yaml`
 
 ```yaml
-app: "hinge"                     # "hinge" or "bumble"
+app: "hinge"                     # "hinge", "bumble", or "tinder"
 
 ollama:
   url: "http://localhost:11434/api/chat"
@@ -517,6 +517,27 @@ bumble:
   ignore_texts:
     - "Discover"
     - "Matches"
+    # ... more ignore texts
+
+tinder:
+  like_button:
+    - content_desc_contains: "Swipe right"
+    - text_contains: "Super Like"
+  pass_button:
+    - content_desc_contains: "Swipe left"
+    - text_contains: "Nope"
+  comment_input:
+    - resource_id: "com.tinder:id/send_message_input"
+    - content_desc_contains: "Type a message"
+  send_button:
+    - resource_id: "com.tinder:id/message_send_button"
+    - content_desc_contains: "Send"
+  ignore_texts:
+    - "Discover"
+    - "Matches"
+    - "Premium"
+    - "Tinder Plus"
+    - "Tinder Gold"
     # ... more ignore texts
 ```
 

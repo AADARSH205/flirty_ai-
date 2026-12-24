@@ -85,6 +85,9 @@ python main.py
 # Bumble
 python main.py --app bumble
 
+# Tinder
+python main.py --app tinder
+
 # Dry run (scrape + analyze only, no taps)
 python main.py --dry-run
 ```
@@ -134,7 +137,7 @@ python main.py --stats
 ### `config.yaml`
 
 ```yaml
-app: "hinge"                     # "hinge" or "bumble"
+app: "hinge"                     # "hinge", "bumble", or "tinder"
 
 ollama:
   url: "http://localhost:11434/api/chat"

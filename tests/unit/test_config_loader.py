@@ -87,6 +87,16 @@ bumble:
   send_button:
     - resource_id: "test"
   ignore_texts: []
+tinder:
+  like_button:
+    - resource_id: "test"
+  pass_button:
+    - resource_id: "test"
+  comment_input:
+    - resource_id: "test"
+  send_button:
+    - resource_id: "test"
+  ignore_texts: []
 """)
 
             config, selectors = load_config(config_path, selectors_path)
@@ -99,6 +109,60 @@ bumble:
             assert config.opener_vibe == "test vibe"
             assert "hinge" in selectors
             assert "bumble" in selectors
+            assert "tinder" in selectors
+
+    def test_load_tinder_config(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config_path = Path(tmpdir) / "config.yaml"
+            selectors_path = Path(tmpdir) / "selectors.yaml"
+
+            config_path.write_text("""
+app: "tinder"
+ollama:
+  model: "test-model"
+safety:
+  daily_action_limit: 30
+""")
+
+            selectors_path.write_text("""
+hinge:
+  like_button:
+    - resource_id: "test"
+  pass_button:
+    - resource_id: "test"
+  comment_input:
+    - resource_id: "test"
+  send_button:
+    - resource_id: "test"
+  ignore_texts: []
+bumble:
+  like_button:
+    - resource_id: "test"
+  pass_button:
+    - resource_id: "test"
+  comment_input:
+    - resource_id: "test"
+  send_button:
+    - resource_id: "test"
+  ignore_texts: []
+tinder:
+  like_button:
+    - resource_id: "test"
+  pass_button:
+    - resource_id: "test"
+  comment_input:
+    - resource_id: "test"
+  send_button:
+    - resource_id: "test"
+  ignore_texts: []
+""")
+
+            config, selectors = load_config(config_path, selectors_path)
+
+            assert config.app == "tinder"
+            assert config.ollama.model == "test-model"
+            assert config.safety.daily_action_limit == 30
+            assert "tinder" in selectors
 
     def test_invalid_app_raises(self):
         with tempfile.TemporaryDirectory() as tmpdir:

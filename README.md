@@ -85,6 +85,9 @@ python main.py
 # Bumble
 python main.py --app bumble
 
+# Tinder
+python main.py --app tinder
+
 # Dry run (scrape + analyze only, no taps)
 python main.py --dry-run
 ```
@@ -162,7 +165,7 @@ python main.py --stats
 
 ### `config.yaml`
 ```yaml
-app: "hinge"                     # "hinge" or "bumble"
+app: "hinge"                     # "hinge", "bumble", or "tinder"
 
 ollama:
   url: "http://localhost:11434/api/chat"
@@ -198,14 +201,49 @@ opener_vibe: |
 ```
 
 ### `selectors.yaml`
-Externalized UI selectors for both apps. Update these when app updates break buttons — **no Python edits needed**.
+Externalized UI selectors for all apps. Update these when app updates break buttons — **no Python edits needed**.
 
 ```yaml
 hinge:
   like_button:
-    - resource_id: "com.hinge.app:id/like_button"
+    - resource_id: "co.hinge.app:id/like_button"
     - content_desc_contains: "Like"
-  # ... pass_button, comment_input, send_button, ignore_texts
+  pass_button:
+    - resource_id: "co.hinge.app:id/pass_button"
+  comment_input:
+    - resource_id: "co.hinge.app:id/comment_input"
+  send_button:
+    - resource_id: "co.hinge.app:id/send_button"
+  ignore_texts:
+    - "Discover", "Standouts", "Matches", "Likes You", ...
+
+bumble:
+  like_button:
+    - resource_id: "com.bumble.app:id/like_button"
+    - resource_id: "com.bumble.app:id/right_swipe_button"
+  pass_button:
+    - resource_id: "com.bumble.app:id/pass_button"
+    - resource_id: "com.bumble.app:id/left_swipe_button"
+  comment_input:
+    - resource_id: "com.bumble.app:id/comment_input"
+  send_button:
+    - resource_id: "com.bumble.app:id/send_button"
+  ignore_texts:
+    - "Discover", "Matches", "Spotlight", "SuperSwipe", ...
+
+tinder:
+  like_button:
+    - content_desc_contains: "Swipe right"
+    - text_contains: "Super Like"
+  pass_button:
+    - content_desc_contains: "Swipe left"
+    - text_contains: "Nope"
+  comment_input:
+    - resource_id: "com.tinder:id/send_message_input"
+  send_button:
+    - resource_id: "com.tinder:id/message_send_button"
+  ignore_texts:
+    - "Discover", "Matches", "Premium", "Tinder Plus", "Tinder Gold", ...
 ```
 
 ---

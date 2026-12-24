@@ -56,8 +56,8 @@ def load_config(config_path: Path, selectors_path: Path) -> tuple[Config, dict[s
 
     # Validate app
     app = raw_config.get("app", "hinge")
-    if app not in ("hinge", "bumble"):
-        raise ValueError(f"Invalid app: {app}. Must be 'hinge' or 'bumble'")
+    if app not in ("hinge", "bumble", "tinder"):
+        raise ValueError(f"Invalid app: {app}. Must be 'hinge', 'bumble', or 'tinder'")
 
     # Validate selectors exist for app
     if app not in selectors:

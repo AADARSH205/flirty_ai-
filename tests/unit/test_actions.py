@@ -121,6 +121,45 @@ class TestActionExecutor:
             "ignore_texts": []
         }
 
+    @pytest.fixture
+    def tinder_selectors(self):
+        return {
+            "like_button": [{"content_desc_contains": "Swipe right"}],
+            "pass_button": [{"content_desc_contains": "Swipe left"}],
+            "comment_input": [{"resource_id": "com.tinder:id/send_message_input"}],
+            "send_button": [{"resource_id": "com.tinder:id/message_send_button"}],
+            "ignore_texts": []
+        }
+
+    def test_tinder_like_flow(self, config, device, storage, tinder_selectors):
+        """Tinder: Like swipes right immediately, no comment input."""
+        _MOCK_ELEMENTS.clear()
+        _MOCK_ELEMENTS.update({})
+        
+        executor = ActionExecutor(device, config, tinder_selectors, storage)
+        config.app = "tinder"
+        
+        # Test copilot mode
+        result = executor.execute_like_with_opener("Great profile!", auto_send=False)
+        
+        assert result.success is True
+        assert result.action == "like"
+        assert "Tinder" in result.message
+        assert "clipboard" in result.message.lower()
+
+    def test_tinder_auto_mode(self, config, device, storage, tinder_selectors):
+        """Tinder auto mode should work without send button."""
+        _MOCK_ELEMENTS.clear()
+        
+        executor = ActionExecutor(device, config, tinder_selectors, storage)
+        config.app = "tinder"
+        
+        result = executor.execute_like_with_opener("Great profile!", auto_send=True)
+        
+        assert result.success is True
+        assert "Tinder" in result.message
+        assert "clipboard" in result.message.lower()
+
     def test_hinge_like_flow(self, config, device, storage, hinge_selectors):
         """Hinge: Like -> comment input -> type opener."""
         # Setup mock elements

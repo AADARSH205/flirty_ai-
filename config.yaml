@@ -1,7 +1,7 @@
 # dating-copilot Configuration
 # All settings can be overridden via CLI flags (--app, --mode, etc.)
 
-app: "hinge"                     # "hinge" or "bumble"
+app: "hinge"                     # "hinge", "bumble", or "tinder"
 
 ollama:
   url: "http://localhost:11434/api/chat"

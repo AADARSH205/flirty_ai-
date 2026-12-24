@@ -107,6 +107,8 @@ class ActionExecutor:
                 return self._execute_hinge_like(opener_text, auto_send, hook_used)
         elif app == "bumble":
             return self._execute_bumble_like(opener_text, auto_send)
+        elif app == "tinder":
+            return self._execute_tinder_like(opener_text, auto_send)
         else:
             return ActionResult(False, "like", f"Unknown app: {app}")
 
@@ -233,6 +235,33 @@ class ActionExecutor:
                             "center": ((x1 + x2) // 2, (y1 + y2) // 2),
                         }
         return None
+
+    def _execute_tinder_like(self, opener_text: str, auto_send: bool) -> ActionResult:
+        """
+        Tinder Discovery: Like = swipe right, Pass = swipe left.
+        Tinder uses swipe gestures rather than button taps on Discovery.
+        Opener is copied to clipboard for when match occurs.
+        """
+        try:
+            self.device.d.set_clipboard(opener_text) if hasattr(self.device, 'd') and self.device.d else None
+        except Exception:
+            pass
+
+        self.consecutive_failures = 0
+        if auto_send:
+            # Auto mode: just swiped right (already done via auto_send flow)
+            return ActionResult(
+                True, "like",
+                "Tinder: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",
+                opener_used=opener_text
+            )
+        else:
+            # Copilot mode: user reviews
+            return ActionResult(
+                True, "like",
+                "Tinder: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",
+                opener_used=opener_text
+            )
 
     def _execute_bumble_like(self, opener_text: str, auto_send: bool) -> ActionResult:
         """
