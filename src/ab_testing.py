@@ -86,9 +86,9 @@ class ABTestingFramework:
             self.results[test_name] = []
         self.results[test_name].append(result)
         self._sync_to_db()
-
+    
     def _sync_to_db(self) -> None:
-        """Sync results to database for persistence."""
+        """Ensure database schema exists and persist results."""
         with self.storage._conn() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ab_test_results (
@@ -103,12 +103,25 @@ class ABTestingFramework:
                     timestamp TEXT NOT NULL,
                     fit_score INTEGER,
                     ai_decision TEXT,
-                    success INTEGER DEFAULT 0
+                    success INTEGER DEFAULT 0,
+                    UNIQUE(test_name, profile_hash, timestamp)
                 )
             """)
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_ab_test_name ON ab_test_results(test_name)
             """)
+            # Insert any new results
+            for test_name, results in list(self.results.items()):
+                for r in results:
+                    success_val = 1 if r.user_action in ('like', 'match', 'reply') else 0
+                    conn.execute("""
+                        INSERT OR IGNORE INTO ab_test_results
+                        (test_name, variant_name, profile_hash, opener_used, user_action,
+                         latency_ms, hook_used, timestamp, fit_score, ai_decision, success)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (test_name, r.variant_name, r.profile_hash, r.opener_used,
+                          r.user_action, r.latency_ms, r.hook_used, r.timestamp,
+                          r.fit_score, r.ai_decision, success_val))
             conn.commit()
 
     def get_stats(self, test_name: str) -> Dict[str, Any]:
@@ -117,28 +130,8 @@ class ABTestingFramework:
             return {"error": f"Test '{test_name}' not found"}
 
         variants = self.active_tests[test_name]
+        # Get in-memory results (database is synced on record_result)
         results = self.results.get(test_name, [])
-
-        # Also check database for persisted results
-        with self.storage._conn() as conn:
-            cursor = conn.execute(
-                "SELECT variant_name, user_action, success FROM ab_test_results WHERE test_name = ?",
-                (test_name,)
-            )
-            db_results = cursor.fetchall()
-            
-            for r in db_results:
-                results.append(ABTestResult(
-                    variant_name=r["variant_name"],
-                    profile_hash="",
-                    opener_used="",
-                    user_action=r["user_action"],
-                    latency_ms=0,
-                    hook_used="",
-                    timestamp="",
-                    fit_score=0,
-                    ai_decision="",
-                ))
 
         stats = {
             "test_name": test_name,
@@ -161,15 +154,21 @@ class ABTestingFramework:
                 "success_rate": 0.0
             }
 
+        result_stats = 0  # Track success count for final rate calculation
         total_latency = 0
         for r in results:
             if r.variant_name in variant_stats:
                 vs = variant_stats[r.variant_name]
+                result_stats += 1
                 vs["total"] += 1
                 if r.user_action == "like":
                     vs["likes"] += 1
                 if r.user_action == "match":
                     vs["matches"] += 1
+                if r.user_action == "reply":
+                    vs["replies"] += 1
+                if r.user_action == "date":
+                    vs["dates"] += 1
                 # Success = like + (reply or match)
                 if r.user_action in ("like", "match", "reply"):
                     vs["success_rate"] += 1
@@ -179,7 +178,7 @@ class ABTestingFramework:
         for v in variants:
             vs = variant_stats[v.name]
             if vs["total"] > 0:
-                vs["success_rate"] = vs["success"] / vs["total"] * 100 if "success" in vs else (vs["likes"] / vs["total"]) * 100
+                vs["success_rate"] = (vs["success_rate"] / vs["total"]) * 100 if vs["total"] > 0 else 0
                 vs["avg_latency"] = (total_latency / total_actions) if total_actions > 0 else 0
 
         stats["variants"] = list(variant_stats.values())
