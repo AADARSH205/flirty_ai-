@@ -282,6 +282,42 @@ class DeviceManager:
         except Exception:
             return False
 
+    def human_swipe_right(self) -> bool:
+        """Swipe right across screen center (Tinder/Bumble like)."""
+        if not self.d:
+            return False
+
+        w, h = self.d.window_size()
+        # Start left of center, swipe to right of center
+        start_x = int(w * random.uniform(0.25, 0.35))
+        end_x = int(w * random.uniform(0.65, 0.75))
+        y = int(h * random.uniform(0.45, 0.55))
+        duration = random.uniform(0.25, 0.45)
+
+        try:
+            self.d.swipe(start_x, y, end_x, y, duration=duration)
+            return True
+        except Exception:
+            return False
+
+    def human_swipe_left(self) -> bool:
+        """Swipe left across screen center (Tinder/Bumble pass)."""
+        if not self.d:
+            return False
+
+        w, h = self.d.window_size()
+        # Start right of center, swipe to left of center
+        start_x = int(w * random.uniform(0.65, 0.75))
+        end_x = int(w * random.uniform(0.25, 0.35))
+        y = int(h * random.uniform(0.45, 0.55))
+        duration = random.uniform(0.25, 0.45)
+
+        try:
+            self.d.swipe(start_x, y, end_x, y, duration=duration)
+            return True
+        except Exception:
+            return False
+
     def type_text_safe(self, text: str) -> bool:
         """Type text using FastInputIME with clipboard fallback."""
         if not self.d:

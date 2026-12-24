@@ -59,6 +59,25 @@ class ActionExecutor:
         if not self.device.ensure_agent_responsive():
             return ActionResult(False, "pass", "Device connection lost")
 
+        app = self.config.app
+
+        # For Bumble/Tinder, pass = swipe left gesture
+        if app in ("bumble", "tinder"):
+            element = self.device.find_element(self.app_selectors["pass_button"], require_clickable=True)
+            if element:
+                success = self.device.human_tap(element["bounds"], self.config.safety.tap_jitter_px)
+            else:
+                # Fall back to swipe left gesture on screen center
+                success = self.device.human_swipe_left()
+            if success:
+                self.consecutive_failures = 0
+                self._handle_popups()
+                return ActionResult(True, "pass", "Passed successfully")
+            else:
+                self.consecutive_failures += 1
+                return ActionResult(False, "pass", "Swipe left failed")
+
+        # Hinge: tap pass button
         element = self.device.find_element(self.app_selectors["pass_button"], require_clickable=True)
         if not element:
             self.consecutive_failures += 1
@@ -242,21 +261,45 @@ class ActionExecutor:
         Tinder uses swipe gestures rather than button taps on Discovery.
         Opener is copied to clipboard for when match occurs.
         """
+        if not self.device.ensure_agent_responsive():
+            return ActionResult(False, "like", "Device connection lost")
+
+        # Check daily limit
+        can_proceed, count = self.check_daily_limit()
+        if not can_proceed:
+            return ActionResult(False, "like", f"Daily limit reached ({count}/{self.config.safety.daily_action_limit})")
+
+        # Try to find and tap like_button element if it exists
+        like_elem = self.device.find_element(self.app_selectors["like_button"], require_clickable=True)
+        if like_elem:
+            success = self.device.human_tap(like_elem["bounds"], self.config.safety.tap_jitter_px)
+            if success:
+                self.consecutive_failures = 0
+                self._handle_popups()
+        else:
+            # Fall back to swipe right gesture on screen center
+            success = self.device.human_swipe_right()
+            if success:
+                self.consecutive_failures = 0
+                self._handle_popups()
+
+        if not success:
+            self.consecutive_failures += 1
+            return ActionResult(False, "like", "Swipe right failed")
+
+        # Copy opener to clipboard for when match occurs
         try:
             self.device.d.set_clipboard(opener_text) if hasattr(self.device, 'd') and self.device.d else None
         except Exception:
             pass
 
-        self.consecutive_failures = 0
         if auto_send:
-            # Auto mode: just swiped right (already done via auto_send flow)
             return ActionResult(
                 True, "like",
                 "Tinder: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",
                 opener_used=opener_text
             )
         else:
-            # Copilot mode: user reviews
             return ActionResult(
                 True, "like",
                 "Tinder: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",
@@ -268,23 +311,45 @@ class ActionExecutor:
         Bumble Discovery: Like swipes right immediately, no comment input.
         Opener is copied to clipboard as a note for when match occurs.
         """
-        # On Bumble Discovery, Like = immediate right swipe. No comment box appears.
-        # We copy the opener to clipboard for later use when match happens.
+        if not self.device.ensure_agent_responsive():
+            return ActionResult(False, "like", "Device connection lost")
+
+        # Check daily limit
+        can_proceed, count = self.check_daily_limit()
+        if not can_proceed:
+            return ActionResult(False, "like", f"Daily limit reached ({count}/{self.config.safety.daily_action_limit})")
+
+        # Try to find and tap like_button element if it exists
+        like_elem = self.device.find_element(self.app_selectors["like_button"], require_clickable=True)
+        if like_elem:
+            success = self.device.human_tap(like_elem["bounds"], self.config.safety.tap_jitter_px)
+            if success:
+                self.consecutive_failures = 0
+                self._handle_popups()
+        else:
+            # Fall back to swipe right gesture on screen center
+            success = self.device.human_swipe_right()
+            if success:
+                self.consecutive_failures = 0
+                self._handle_popups()
+
+        if not success:
+            self.consecutive_failures += 1
+            return ActionResult(False, "like", "Swipe right failed")
+
+        # Copy opener to clipboard for when match occurs
         try:
             self.device.d.set_clipboard(opener_text) if hasattr(self.device, 'd') and self.device.d else None
         except Exception:
             pass
 
-        self.consecutive_failures = 0
         if auto_send:
-            # Auto mode: just swipe (already done), no send needed
             return ActionResult(
                 True, "like",
                 "Bumble: Swiped right (Like). Opener copied to clipboard for when match occurs.",
                 opener_used=opener_text
             )
         else:
-            # Copilot mode: user reviews
             return ActionResult(
                 True, "like",
                 "Bumble: Swiped right (Like). Opener copied to clipboard — paste when match occurs.",

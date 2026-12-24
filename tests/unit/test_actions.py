@@ -61,6 +61,8 @@ def create_mock_device():
     mock.press_back.return_value = True
     mock.ensure_agent_responsive.return_value = True
     mock.set_clipboard.return_value = None
+    mock.human_swipe_right.return_value = True
+    mock.human_swipe_left.return_value = True
     mock.screenshot.return_value = Mock()
     mock.keep_screen_on.return_value = None
     mock.restore_ime.return_value = None
