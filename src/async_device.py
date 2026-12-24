@@ -36,7 +36,6 @@ class AsyncDeviceManager:
         self._ime_was_enabled = False
         self._cleanup_registered = False
         self._executor = ThreadPoolExecutor(max_workers=max_workers)
-        self._loop = asyncio.get_event_loop()
     
     async def __aenter__(self):
         return self
@@ -46,7 +45,8 @@ class AsyncDeviceManager:
     
     def _run_sync(self, func, *args, **kwargs):
         """Run a synchronous function in the thread pool."""
-        return self._loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
+        loop = asyncio.get_running_loop()
+        return loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
     
     async def connect_usb(self) -> 'AsyncDeviceManager':
         """Connect via USB."""
@@ -359,10 +359,25 @@ class AsyncDeviceManager:
             raise RuntimeError("Device not connected")
         return await self._run_sync(self._d.screenshot)
     
+    async def press_home(self) -> None:
+        """Press home button."""
+        if self._d:
+            await self._run_sync(self._d.press, "home")
+    
     async def press_back(self) -> None:
         """Press back button."""
         if self._d:
             await self._run_sync(self._d.press, "back")
+    
+    async def human_swipe_from_to(self, start: tuple[int, int], end: tuple[int, int], duration: float) -> bool:
+        """Swipe from start to end with custom duration."""
+        if not self._d:
+            return False
+        try:
+            await self._run_sync(self._d.swipe, start[0], start[1], end[0], end[1], duration=duration)
+            return True
+        except Exception:
+            return False
     
     async def dump_hierarchy(self) -> str:
         """Dump UI hierarchy."""

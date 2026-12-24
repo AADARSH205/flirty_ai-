@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, date
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from rich.console import Console
 from rich.table import Table
@@ -33,10 +33,10 @@ class ProfileLog:
 class Storage:
     """Manages SQLite database for profile logs and statistics."""
 
-    def __init__(self, data_dir: Path):
-        self.data_dir = data_dir
+    def __init__(self, data_dir: Union[str, Path]):
+        self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.db_path = data_dir / "history.db"
+        self.db_path = self.data_dir / "history.db"
         self._init_db()
 
     def _init_db(self) -> None:

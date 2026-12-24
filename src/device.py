@@ -358,6 +358,11 @@ class DeviceManager:
             raise RuntimeError("Device not connected")
         return self.d.screenshot()
 
+    def press_home(self) -> None:
+        """Press home button."""
+        if self.d:
+            self.d.press("home")
+
     def press_back(self) -> None:
         """Press back button."""
         if self.d:

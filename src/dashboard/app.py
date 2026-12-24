@@ -222,7 +222,29 @@ async def websocket_endpoint(websocket: WebSocket):
 @app.post("/api/scan")
 async def trigger_scan():
     """Trigger a profile scan (for manual trigger from dashboard)."""
-    return {"status": "ok", "message": "Scan triggered - implement background task"}
+    if not state.storage:
+        return JSONResponse({"error": "Storage not initialized"}, status_code=500)
+    
+    try:
+        # Get latest scanned profile
+        with state.storage._conn() as conn:
+            cursor = conn.execute("""
+                SELECT * FROM profile_logs 
+                ORDER BY timestamp DESC 
+                LIMIT 1
+            """)
+            row = cursor.fetchone()
+            
+        if not row:
+            return {"status": "pending", "message": "No profiles available for scan", "profile": None}
+        
+        return {
+            "status": "ready",
+            "message": "Profile ready for analysis",
+            "profile": dict(row) if row else None
+        }
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
 
 
 # Health check

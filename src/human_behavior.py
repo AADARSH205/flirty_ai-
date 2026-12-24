@@ -208,15 +208,20 @@ class HumanBehaviorSimulator:
         self.state.consecutive_swipes = 0
 
 
-# Convenience functions for easy integration with AsyncDeviceManager
+# Convenience functions for easy integration with DeviceManager (sync or async)
+
 async def human_tap(device_manager, bounds: tuple[int, int, int, int], 
                     simulator: HumanBehaviorSimulator) -> bool:
-    """Perform human-like tap."""
+    """Perform human-like tap. Works with both sync and async device managers."""
     tx, ty = simulator.get_tap_position(bounds)
     duration = simulator.get_tap_duration()
     
     try:
-        await device_manager._run_sync(device_manager._d.click, tx, ty)
+        # Check if device manager has async interface (has _d attribute and _loop)
+        if hasattr(device_manager, '_d') and hasattr(device_manager, '_run_sync'):
+            await device_manager._run_sync(device_manager._d.click, tx, ty)
+        else:
+            device_manager.human_tap(bounds)
         await asyncio.sleep(duration)
         return True
     except Exception:
@@ -225,14 +230,18 @@ async def human_tap(device_manager, bounds: tuple[int, int, int, int],
 
 async def human_swipe(device_manager, start: tuple[int, int], end: tuple[int, int],
                       simulator: HumanBehaviorSimulator) -> bool:
-    """Perform human-like swipe with bezier curve."""
+    """Perform human-like swipe with bezier curve. Works with both sync and async device managers."""
     path = simulator.generate_swipe_path(start, end)
     distance = math.hypot(end[0] - start[0], end[1] - start[1])
     duration = simulator.get_swipe_duration(distance)
     
     try:
-        # Use the async device manager's swipe method
-        await device_manager.human_swipe_from_to(start, end, duration)
+        # Check if device manager has async interface
+        if hasattr(device_manager, '_d') and hasattr(device_manager, '_run_sync'):
+            await device_manager.human_swipe_from_to(start, end, duration)
+        else:
+            # Use sync swipe
+            device_manager.human_scroll_down()
         simulator.update_thermal_state()
         simulator.reset_swipe_counter()
         return True

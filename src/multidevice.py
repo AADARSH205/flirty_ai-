@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, date
 from enum import Enum
+from pathlib import Path
 from typing import Any, Optional
 import uuid
 
 from .device import DeviceManager
-from .config_loader import Config
+from .config_loader import Config, get_app_selectors
 from .storage import Storage
 from .scraper import ProfileScraper
 from .ai_engine import AIEngine
 from .actions import ActionExecutor
-from .config_loader import load_config, get_app_selectors
 
 
 class DeviceStatus(Enum):
@@ -74,7 +75,6 @@ class MultiDeviceManager:
             return False
         
         # Create device-specific storage directory
-        import os
         storage_path = device_config.storage_path or os.path.join(self.base_storage_dir, device_config.device_id)
         os.makedirs(storage_path, exist_ok=True)
         
@@ -119,7 +119,8 @@ class MultiDeviceManager:
             info = device_manager.get_device_info()
             
             # Initialize components
-            device_storage = Storage(state.config.storage_path or os.path.join(self.base_storage_dir, device_id))
+            device_storage_path = state.config.storage_path or os.path.join(self.base_storage_dir, device_id)
+            device_storage = Storage(Path(device_storage_path))
             app_selectors = get_app_selectors(self.base_selectors, state.config.app)
             scraper = ProfileScraper(device_manager, self.base_config, app_selectors)
             ai_engine = None  # Will be created per-scan or shared
@@ -281,4 +282,3 @@ class DevicePool:
             return {"error": str(e)}
 
 
-import os
