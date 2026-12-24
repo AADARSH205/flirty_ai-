@@ -283,34 +283,19 @@ def run_auto_mode(
     storage: Storage,
     dry_run: bool = False,
     max_actions: int = 0,
+    confirm_start: bool = False,
+    reset_on_limit: bool = False,
 ) -> int:
     """Automated mode loop - fully unattended (zero interactive input).
 
-Delegates to :class:`src.automation.AutoRunner`, which never calls
-``input()``/``Prompt.ask`` and exits on a clear reason (daily limit, max
-actions, consecutive failures or Ctrl+C).
-"""
-    from .automation import AutoRunner, DecisionPolicy, stdin_is_interactive
+    Delegates to :class:`src.automation.AutoRunner`, which never calls
+    ``input()``/``Prompt.ask`` and exits on a clear reason (daily limit, max
+    actions, consecutive failures, ``quit`` input or Ctrl+C).
 
-    if dry_run and not stdin_is_interactive():
-        console.print("[dim]Non-interactive dry-run: scanning one profile and exiting[/dim]")
-        runner = AutoRunner(
-            device,
-            config,
-            app_selectors,
-            scraper,
-            ai_engine,
-            executor,
-            storage,
-            dry_run=True,
-            policy=DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
-            max_actions=1,
-            console=console,
-        )
-        return runner.run_forever(max_actions=1)
-
-    if dry_run:
-        console.print("[yellow]DRY RUN - analyzing and logging, no taps[/yellow]")
+    ``dry_run=True`` never taps anything: it scrapes, analyzes, decides, logs
+    the outcome as ``dry_run`` and stops after one profile.
+    """
+    from src.automation import AutoRunner, DecisionPolicy
 
     runner = AutoRunner(
         device,
@@ -323,10 +308,14 @@ actions, consecutive failures or Ctrl+C).
         dry_run=dry_run,
         policy=DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
         max_actions=max_actions,
+        confirm_start=confirm_start,
+        reset_on_limit=reset_on_limit,
         console=console,
     )
     summary = runner.run_forever(max_actions=max_actions)
     console.print(str(summary))
+    if summary.stopped_reason == "daily_limit" and reset_on_limit:
+        console.print("[dim]History reset with --reset-on-limit; run again to resume.[/dim]")
     return 0
 
 
@@ -386,6 +375,16 @@ Examples:
         default=0,
         metavar="N",
         help="Stop auto mode after N profiles (default: 0 = until daily limit/breaks/failures)",
+    )
+    parser.add_argument(
+        "--confirm-start",
+        action="store_true",
+        help="Interactive: wait for Enter before auto mode starts (auto mode only)",
+    )
+    parser.add_argument(
+        "--reset-on-limit",
+        action="store_true",
+        help="On daily limit, clear logged rows and keep running instead of stopping",
     )
     args = parser.parse_args()
 
@@ -463,7 +462,10 @@ Examples:
 
     try:
         if args.mode == "auto":
-            return run_auto_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run, args.max_actions)
+            return run_auto_mode(
+        device, config, app_selectors, scraper, ai_engine, executor, storage,
+        args.dry_run, args.max_actions, args.confirm_start, args.reset_on_limit,
+    )
         else:
             return run_copilot_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run)
     finally:

@@ -15,6 +15,7 @@ Zero interactive input by design:
 """
 from __future__ import annotations
 
+import select
 import sys
 import time
 from dataclasses import dataclass
@@ -48,6 +49,70 @@ def stdin_is_interactive() -> bool:
         return False
 
 
+def stdin_is_watchable() -> bool:
+    """True when stdin is a pipe or regular file we can poll for ``quit``.
+
+    A terminal is also watchable (polled with a short timeout). Character
+    devices such as ``/dev/null`` or a closed stdin are not: there is nobody
+    to type ``quit`` and polling would only waste CPU.
+    """
+    import os
+    import stat
+
+    if stdin_is_interactive():
+        return True
+    try:
+        if sys.stdin is None:
+            return False
+        fd = sys.stdin.fileno()
+        return not stat.S_ISCHR(os.fstat(fd).st_mode)
+    except Exception:
+        return False
+
+
+def wait_for_enter_or_quit(timeout_sec: float = 0.0) -> str:
+    """Block until the user presses Enter or types ``quit``/``q``.
+
+    Returns ``"enter"`` when a line is available (interactive input or piped
+    stdin with data), ``"quit"`` for ``q``/``quit``, ``"eof"`` when stdin
+    reaches end-of-file (no human left; the loop should stop watching), or
+    ``"timeout"`` when ``timeout_sec`` elapses with no input.
+
+    Never raises on closed/broken stdin.
+    """
+    if timeout_sec <= 0:
+        # Plain blocking read. Guard against closed stdin (subprocess with
+        # stdin closed, Windows conhost edge cases).
+        try:
+            line = sys.stdin.readline()
+        except (OSError, ValueError):
+            return "quit"
+        if line == "":
+            # EOF: no human present.
+            return "eof"
+        return "quit" if line.strip().lower() in ("q", "quit") else "enter"
+
+    deadline = time.monotonic() + max(0.0, timeout_sec)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "timeout"
+        try:
+            ready, _, _ = select.select([sys.stdin], [], [], remaining)
+        except (OSError, ValueError, AttributeError):
+            # select() needs a real fd; fall back to a short blocking read.
+            line = sys.stdin.readline()
+            if line == "":
+                return "eof"
+            return "quit" if line.strip().lower() in ("q", "quit") else "enter"
+        if not ready:
+            return "timeout"
+        line = sys.stdin.readline()
+        if line == "":
+            return "eof"
+        return "quit" if line.strip().lower() in ("q", "quit") else "enter"
+
+
 @dataclass
 class RunSummary:
     """Outcome of one autonomous run."""
@@ -56,6 +121,7 @@ class RunSummary:
     likes: int = 0
     passes: int = 0
     failures: int = 0
+    resets: int = 0
     stopped_reason: str = "max_actions"
 
     @property
@@ -63,11 +129,15 @@ class RunSummary:
         return self.likes + self.passes
 
     def __str__(self) -> str:
-        return (
+        text = (
             f"Run summary: {self.profiles} profile(s) scanned | "
             f"{self.likes} like(s) | {self.passes} pass(es) | "
-            f"{self.failures} failure(s) | stopped: {self.stopped_reason}"
+            f"{self.failures} failure(s)"
         )
+        if self.resets:
+            text += f" | {self.resets} reset(s)"
+        text += f" | stopped: {self.stopped_reason}"
+        return text
 
 
 # Callback fired after every profile is processed: (profile, result, decided_action)
@@ -95,6 +165,8 @@ class AutoRunner:
         policy: DecisionPolicy = DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
         max_actions: int = 0,
         on_profile: Optional[OnProfile] = None,
+        confirm_start: bool = False,
+        reset_on_limit: bool = False,
         console: Optional[Console] = None,
     ) -> None:
         self.device = device
@@ -109,6 +181,9 @@ class AutoRunner:
         self.max_actions = max_actions
         self.on_profile = on_profile
         self.console = console or Console()
+        self.confirm_start = confirm_start
+        self.reset_on_limit = reset_on_limit
+        self._stdin_exhausted = False
 
     # ------------------------------------------------------------------
     # Decision making
@@ -138,7 +213,16 @@ class AutoRunner:
         action = self.decide(ai_result, is_duplicate)
         latency_ms = int((time.time() - start) * 1000)
 
-        if action == "like" and ai_result.openers:
+        if self.dry_run:
+            # Safety: a dry run must never touch the device. Skip execution
+            # entirely and log what *would* happen.
+            result = ActionResult(
+                True,
+                action,
+                f"DRY RUN: would {action} (no taps performed)",
+                opener_used=None,
+            )
+        elif action == "like" and ai_result.openers:
             opener = ai_result.openers[0]
             result = self.executor.execute_like_with_opener(
                 opener,
@@ -147,12 +231,15 @@ class AutoRunner:
             )
         elif action == "like":
             result = ActionResult(False, "pass", "AI liked but produced no openers")
-        elif self.dry_run:
-            result = ActionResult(True, "pass", "DRY RUN: would pass")
         else:
             result = self.executor.execute_pass()
 
-        logged = "like" if (action == "like" and result.success) else ("pass" if action == "pass" else "failed")
+        if self.dry_run:
+            # Dry runs never consume the daily limit and never mark a profile
+            # as "seen" with a real action, so a later live run still likes it.
+            logged = "dry_run"
+        else:
+            logged = "like" if (action == "like" and result.success) else ("pass" if action == "pass" else "failed")
         self.storage.log_profile(
             self.config.app,
             "auto",
@@ -172,6 +259,37 @@ class AutoRunner:
     # ------------------------------------------------------------------
     # Loop
     # ------------------------------------------------------------------
+    def _poll_quit(self) -> bool:
+        """True when the operator asked to stop (typed q/quit).
+
+        Works on a TTY (polled with a short timeout) and on piped stdin
+        (``echo quit | python main.py --mode auto``). On EOF the pipe is
+        gone or a human pressed Ctrl-D, so polling stops and the loop runs
+        unattended to its real limit instead of spinning on a dead pipe.
+        """
+        if not stdin_is_watchable() or self._stdin_exhausted:
+            return False
+        result = wait_for_enter_or_quit(timeout_sec=0.1)
+        if result == "quit":
+            return True
+        if result == "eof":
+            self._stdin_exhausted = True
+        return False
+
+    def _confirm_start(self) -> bool:
+        """Ask for a single Enter before the loop starts.
+
+        Only when enabled and stdin is a real terminal; otherwise (piped
+        stdin, cron, CI) it proceeds immediately so the tool is never
+        blocked waiting for input that will never come. EOF means abort.
+        """
+        if not self.confirm_start or not stdin_is_interactive():
+            return True
+        self.console.print(
+            "[bold cyan]Press Enter to start auto mode, or type quit to abort.[/bold cyan]"
+        )
+        return wait_for_enter_or_quit(timeout_sec=0.0) == "enter"
+
     def run_forever(self, max_actions: int = 0, stop_on_failure: bool = True) -> RunSummary:
         """Run until a limit, a break schedule, failures or Ctrl+C stops it."""
         summary = RunSummary()
@@ -180,14 +298,34 @@ class AutoRunner:
             # A dry run should never loop forever: one profile, then exit.
             limit = 1
 
+        if not self._confirm_start():
+            summary.stopped_reason = "user_abort"
+            self.console.print("[yellow]Aborted before starting.[/yellow]")
+            return summary
+
         self.console.print(
             f"[bold green]AUTO MODE[/bold green] - unattended, policy={self.policy.value}, "
             f"dry_run={self.dry_run}"
         )
         try:
             while True:
+                # Operator may quit at any time (typed q/quit on a TTY or pipe).
+                if self._poll_quit():
+                    summary.stopped_reason = "user_quit"
+                    self.console.print("[yellow]Stopped by user (quit).[/yellow]")
+                    break
+
                 can_proceed, count = self.executor.check_daily_limit()
                 if not can_proceed:
+                    if self.reset_on_limit:
+                        self.console.print(
+                            f"[yellow]Daily limit reached ({count}/{self.config.safety.daily_action_limit}). "
+                            "Resetting history and continuing.[/yellow]"
+                        )
+                        self.storage.reset()
+                        summary.resets += 1
+                        self.executor.consecutive_failures = 0
+                        continue
                     summary.stopped_reason = f"daily_limit({count}/{self.config.safety.daily_action_limit})"
                     self.console.print(
                         f"[red]Daily limit reached ({count}/{self.config.safety.daily_action_limit}). Stopping.[/red]"
@@ -236,6 +374,8 @@ def run_autonomous(
     dry_run: bool = False,
     policy: DecisionPolicy = DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
     max_actions: int = 0,
+    confirm_start: bool = False,
+    reset_on_limit: bool = False,
 ) -> RunSummary:
     """Convenience wrapper building an :class:`AutoRunner` and running it."""
     runner = AutoRunner(
@@ -249,6 +389,8 @@ def run_autonomous(
         dry_run=dry_run,
         policy=policy,
         max_actions=max_actions,
+        confirm_start=confirm_start,
+        reset_on_limit=reset_on_limit,
     )
     return runner.run_forever(max_actions=max_actions)
 

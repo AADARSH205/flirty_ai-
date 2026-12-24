@@ -4,6 +4,7 @@ Covers: decision policy, non-interactive stdin detection, AutoRunner loop
 limits/breaks/failures, the one-shot dry-run path, and Storage.reset().
 """
 
+import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
@@ -12,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
+import src.automation as automation_module
 from src.automation import (
     AutoRunner,
     DecisionPolicy,
@@ -19,7 +21,9 @@ from src.automation import (
     reset_history_db,
     run_autonomous,
     stdin_is_interactive,
+    wait_for_enter_or_quit,
 )
+from src.ai_engine import AIEngine, AIResult
 from src.config_loader import Config
 from src.storage import Storage
 
@@ -241,8 +245,13 @@ class TestRunOnce:
             Path("/tmp"), executor, MockScraper([make_profile(4)]), MockAI("like", 10), storage,
             dry_run=True,
         )
-        runner.run_once()
-        assert executor.actions == [("opener one", False)]  # auto_send=False in dry run
+        result = runner.run_once()
+
+        # Dry run must never invoke the executor at all (no tap, no typing).
+        assert executor.actions == []
+        assert result.success is True
+        args, _ = storage.logged[0]
+        assert args[5] == "dry_run"  # logged as dry_run, not 'like'
 
     def test_like_with_no_openers_is_failure(self):
         executor = MockExecutor(Config())
@@ -361,6 +370,60 @@ class TestRunOnceWrapper:
         assert runner_summary.profiles == 2
 
 
+class TestPollQuit:
+    """Tests for the non-blocking ``q``/``quit`` poll used by the loop.
+
+    stdin is a Mock, so ``select.select`` is patched to report ready and the
+    readline stub supplies the next line. In production stdin is a real
+    pipe/tty and select works normally.
+    """
+
+    def _runner(self):
+        return AutoRunner(
+            device=MagicMock(),
+            config=Config(),
+            app_selectors={},
+            scraper=MockScraper([make_profile(i) for i in range(100)]),
+            ai_engine=MockAI("like", 10),
+            executor=MockExecutor(Config()),
+            storage=MockStorage(),
+            dry_run=False,
+            console=MagicMock(),
+        )
+
+    def _patch_ready_select(self, monkeypatch, line: str):
+        monkeypatch.setattr(automation_module, "stdin_is_watchable", lambda: True)
+        monkeypatch.setattr(
+            automation_module.select,
+            "select",
+            lambda r, w, x, t: (list(r), [], []) if r else ([], [], []),
+        )
+        monkeypatch.setattr(sys, "stdin", Mock(readline=lambda: line, isatty=lambda: False))
+
+    def test_quit_on_piped_stdin(self, monkeypatch):
+        self._patch_ready_select(monkeypatch, "quit\n")
+        runner = self._runner()
+        assert runner._poll_quit() is True
+
+    def test_enter_does_not_quit(self, monkeypatch):
+        self._patch_ready_select(monkeypatch, "\n")
+        runner = self._runner()
+        assert runner._poll_quit() is False
+
+    def test_eof_stops_polling(self, monkeypatch):
+        self._patch_ready_select(monkeypatch, "")
+        runner = self._runner()
+        assert runner._poll_quit() is False  # EOF, not quit
+        assert runner._stdin_exhausted is True
+        # After EOF, polling never reports quit again (loop runs to limit).
+        assert runner._poll_quit() is False
+
+    def test_no_quit_on_unwatchable_stdin(self, monkeypatch):
+        monkeypatch.setattr(automation_module, "stdin_is_watchable", lambda: False)
+        runner = self._runner()
+        assert runner._poll_quit() is False
+
+
 class TestResetHistoryDB:
     def test_wipes_db_and_returns_true(self, tmp_path):
         storage = Storage(tmp_path)
@@ -404,3 +467,237 @@ class TestStdinInteractive:
     def test_interactive_when_tty(self, monkeypatch):
         monkeypatch.setattr(sys, "stdin", Mock(isatty=lambda: True))
         assert stdin_is_interactive() is True
+
+
+# ---------------------------------------------------------------------------
+# wait_for_enter_or_quit: the "press Enter to start / type quit to stop" gate
+# ---------------------------------------------------------------------------
+
+
+class TestWaitForEnterOrQuit:
+    def test_enter_returns_enter(self, monkeypatch):
+        monkeypatch.setattr(sys, "stdin", Mock(readline=lambda: "\n"))
+        assert wait_for_enter_or_quit() == "enter"
+
+    def test_quit_word_returns_quit(self, monkeypatch):
+        monkeypatch.setattr(sys, "stdin", Mock(readline=lambda: "quit\n"))
+        assert wait_for_enter_or_quit() == "quit"
+
+    def test_q_returns_quit(self, monkeypatch):
+        monkeypatch.setattr(sys, "stdin", Mock(readline=lambda: "q\n"))
+        assert wait_for_enter_or_quit() == "quit"
+
+    def test_eof_returns_eof(self, monkeypatch):
+        # Closed stdin (e.g. subprocess with stdin closed) must not hang.
+        monkeypatch.setattr(sys, "stdin", Mock(readline=lambda: ""))
+        assert wait_for_enter_or_quit() == "eof"
+
+    def test_oserror_is_quit(self, monkeypatch):
+        def boom():
+            raise OSError("closed")
+
+        monkeypatch.setattr(sys, "stdin", Mock(readline=boom))
+        assert wait_for_enter_or_quit() == "quit"
+
+    def test_timeout_returns_timeout(self, monkeypatch):
+        monkeypatch.setattr(sys, "stdin", Mock(isatty=lambda: False))
+        # Monkeypatch select to always report nothing ready.
+        monkeypatch.setattr(
+            automation_module.select,
+            "select",
+            lambda *a, **k: ([], [], []),
+        )
+        assert wait_for_enter_or_quit(timeout_sec=0.05) == "timeout"
+
+
+# ---------------------------------------------------------------------------
+# Real pipeline: scraper -> AI engine -> executor -> storage, with a fake
+# Ollama backend. Verifies run_forever aggregates counts and never blocks.
+# ---------------------------------------------------------------------------
+
+
+class _FakeOllamaResponse:
+    def __init__(self, payload: dict):
+        self._payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"message": {"content": json.dumps(self._payload)}}
+
+
+class FakeOllamaEngine(AIEngine):
+    """AIEngine that returns canned results instead of calling Ollama."""
+
+    def __init__(self, decisions):
+        super().__init__(Config())
+        self._decisions = list(decisions)
+        self.calls = 0
+
+    def analyze_profile(self, profile):
+        self.calls += 1
+        decision, score = self._decisions.pop(0) if len(self._decisions) > 1 else (self._decisions[0][0], self._decisions[0][1])
+        return AIResult(
+            decision=decision,
+            fit_score=score,
+            reason="fake",
+            hook_used="fake hook",
+            openers=["fake opener"],
+            raw_response="{}",
+        )
+
+
+class TestRealPipelineWithFakeOllama:
+    def test_loop_counts_likes_and_passes_and_logs(self, tmp_path):
+        config = Config()
+        config.safety.daily_action_limit = 25
+        config.safety.min_auto_score = 7
+
+        executor = MockExecutor(config)
+        storage = Storage(tmp_path)
+        scraper = MockScraper([make_profile(i) for i in range(5)])
+        ai = FakeOllamaEngine([("like", 9), ("pass", 3), ("like", 9), ("like", 9), ("pass", 2)])
+
+        runner = AutoRunner(
+            device=MagicMock(),
+            config=config,
+            app_selectors={},
+            scraper=scraper,
+            ai_engine=ai,
+            executor=executor,
+            storage=storage,
+            dry_run=False,
+            max_actions=5,
+            console=MagicMock(),
+        )
+
+        summary = runner.run_forever()
+
+        assert summary.profiles == 5
+        assert summary.likes == 3
+        assert summary.passes == 2
+        assert summary.failures == 0
+        assert summary.stopped_reason == "max_actions"
+        assert ai.calls == 5
+        # Storage is real: rows persisted, and the daily count reflects them.
+        assert storage.get_today_action_count("hinge") == 5
+        with storage._conn() as conn:
+            logged_actions = [row["user_action"] for row in conn.execute("SELECT user_action FROM profile_logs")]
+        assert logged_actions.count("like") == 3
+        assert logged_actions.count("pass") == 2
+
+    def test_duplicate_hash_skips_tap(self, tmp_path):
+        config = Config()
+        config.safety.daily_action_limit = 25
+        config.safety.min_auto_score = 7
+        executor = MockExecutor(config)
+        storage = Storage(tmp_path)
+        profile = make_profile(1)
+        # Pre-seed as already liked.
+        storage.log_profile("hinge", "auto", profile.profile_hash, 9, "like", "like")
+
+        scraper = MockScraper([profile, make_profile(2)])
+        ai = FakeOllamaEngine([("like", 10), ("like", 10)])
+
+        runner = AutoRunner(
+            device=MagicMock(),
+            config=config,
+            app_selectors={},
+            scraper=scraper,
+            ai_engine=ai,
+            executor=executor,
+            storage=storage,
+            dry_run=False,
+            max_actions=2,
+            console=MagicMock(),
+        )
+
+        summary = runner.run_forever()
+
+        assert summary.likes == 1  # only the new profile
+        assert summary.passes == 1  # duplicate passed
+        assert executor.actions == [("fake opener", True)]
+
+    def test_reset_on_limit_clears_and_continues(self, tmp_path):
+        config = Config()
+        config.safety.daily_action_limit = 2
+        config.safety.min_auto_score = 7
+        executor = MockExecutor(config)
+        storage = Storage(tmp_path)
+        scraper = MockScraper([make_profile(i) for i in range(10)])
+        ai = FakeOllamaEngine([("like", 9)] * 10)
+
+        runner = AutoRunner(
+            device=MagicMock(),
+            config=config,
+            app_selectors={},
+            scraper=scraper,
+            ai_engine=ai,
+            executor=executor,
+            storage=storage,
+            dry_run=False,
+            max_actions=0,
+            reset_on_limit=True,
+            console=MagicMock(),
+        )
+
+        # Simulate the daily limit: the very first check reports the limit as
+        # hit (2 actions already logged today), everything after a reset lets
+        # the loop continue until max_actions.
+        state = {"limit_hit": True}
+
+        def counting_limit():
+            if state["limit_hit"]:
+                state["limit_hit"] = False
+                return False, config.safety.daily_action_limit
+            return True, 0
+
+        executor.check_daily_limit = counting_limit
+
+        original_reset = storage.reset
+        resets = {"n": 0}
+
+        def resetting_reset():
+            resets["n"] += 1
+            return original_reset()
+
+        storage.reset = resetting_reset  # type: ignore[method-assign]
+
+        summary = runner.run_forever(max_actions=6)
+
+        assert resets["n"] == 1  # reset exactly once, then ran past the limit
+        assert summary.resets == 1
+        assert summary.profiles == 6
+        assert summary.stopped_reason == "max_actions"
+        # The reset actually cleared the logs and the loop kept working.
+        assert storage.get_today_action_count("hinge") == 6
+
+    def test_dry_run_does_not_execute_or_consume_limit(self, tmp_path):
+        config = Config()
+        config.safety.daily_action_limit = 25
+        executor = MockExecutor(config)
+        storage = Storage(tmp_path)
+        scraper = MockScraper([make_profile(1), make_profile(2)])
+        ai = FakeOllamaEngine([("like", 9), ("pass", 3)])
+
+        runner = AutoRunner(
+            device=MagicMock(),
+            config=config,
+            app_selectors={},
+            scraper=scraper,
+            ai_engine=ai,
+            executor=executor,
+            storage=storage,
+            dry_run=True,
+            max_actions=0,
+            console=MagicMock(),
+        )
+
+        summary = runner.run_forever()
+
+        # Dry run stops after one profile and never touches the device.
+        assert summary.profiles == 1
+        assert summary.stopped_reason == "max_actions"
+        assert executor.actions == []
+        assert storage.get_today_action_count("hinge") == 0

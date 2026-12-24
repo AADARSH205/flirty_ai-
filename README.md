@@ -99,13 +99,44 @@ python main.py --dry-run
 | `s` | Skip (no action) |
 | `q` | Quit |
 
-### Auto Mode (Fully Automated)
+### Auto Mode (Fully Automated — unattended, zero input)
 ```bash
+# Run until the daily limit, a scheduled break, or 3 consecutive UI failures
 python main.py --mode auto
 
-# With safety threshold (default: 7/10)
-python main.py --mode auto  # Uses config.yaml min_auto_score
+# Stop after N profiles (safe for testing / cron)
+python main.py --mode auto --max-actions 10
+
+# Add a pause for you: wait for Enter on the terminal before starting
+python main.py --mode auto --confirm-start
+
+# Keep swiping after the daily limit by clearing logged rows and continuing
+python main.py --mode auto --max-actions 60 --reset-on-limit
+
+# See everything it would do, but never tap (stops after 1 profile)
+python main.py --mode auto --dry-run
 ```
+
+**Auto Mode behavior**
+- **No `input()`** — it never blocks waiting for a keypress.
+- **`quit` support** — on a terminal, type `q`/`quit` (or Ctrl+C) at any time to stop. Piped stdin also works: `echo quit | python main.py --mode auto` stops the run. A closed/empty stdin (`/dev/null`, cron) does not stop it — the loop runs to its real limit instead.
+- **Exit reasons** are printed in the run summary: `max_actions`, `daily_limit(N/25)`, `consecutive_failures`, `user_quit`, `user_interrupt`.
+- **Dry run never taps** — it scrapes, analyzes, decides and logs `dry_run` rows without calling the executor at all. It always stops after 1 profile.
+- **Decision policy** — `LIKE_IF_ABOVE_THRESHOLD` (default; likes when the Ollama score ≥ `min_auto_score`), or set `policy: like_all` / `policy: pass_all` in code via `DecisionPolicy` if you need a different rule.
+
+**Daily limit & reset semantics (important)**
+- The per-day counter (`storage.get_today_action_count`) already resets automatically each calendar day; it counts only real `like`/`pass` rows, so `dry_run` rows and skips don't consume the budget.
+- `--reset-on-limit` is **not** the automatic daily rollover. On hitting the daily limit it deletes logged rows (clearing the counter and the match/ab-test tables) and keeps running. Use it for an intentional "reset and keep swiping" session, not as a substitute for waiting for the next day.
+- `--reset-rows` clears logged rows but keeps the schema; `--reset` deletes `data/history.db` entirely. Both work offline with no ADB and are idempotent (a second run reports `Removed 0 profile log row(s)`).
+
+### CLI flags added for automation
+| Flag | Purpose |
+|------|--------|
+| `--max-actions N` | Stop auto mode after N profiles (default: 0 = until daily limit/breaks/failures) |
+| `--confirm-start` | Interactive: wait for Enter before auto mode starts |
+| `--reset-on-limit` | On daily limit, clear logged rows and keep running instead of stopping |
+| `--reset` | Delete `data/history.db` entirely (offline) |
+| `--reset-rows` | Delete all log rows but keep the schema (offline) |
 
 ### Wireless ADB
 ```bash
@@ -252,6 +283,7 @@ dating-copilot/
 │   └── history.db         # SQLite (gitignored)
 └── src/
     ├── __init__.py
+    ├── automation.py      # AutoRunner loop: dry-run safety, quit polling, resets
     ├── config_loader.py   # YAML loading & validation
     ├── device.py          # uiautomator2 wrapper, gestures, IME, setup check
     ├── inspector.py       # UI dumper + debug_overlay.png
