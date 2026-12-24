@@ -18,6 +18,7 @@ from src.scraper import ProfileScraper
 from src.ai_engine import AIEngine
 from src.actions import ActionExecutor
 from src.storage import Storage
+from src.automation import reset_history_db
 
 
 PROJECT_ROOT = Path(__file__).parent
@@ -281,86 +282,69 @@ def run_auto_mode(
     executor: ActionExecutor,
     storage: Storage,
     dry_run: bool = False,
+    max_actions: int = 0,
 ) -> int:
-    """Automated mode loop."""
-    console.print("\n[bold yellow]AUTO MODE[/bold yellow] - Press Ctrl+C to stop\n")
+    """Automated mode loop - fully unattended (zero interactive input).
+
+Delegates to :class:`src.automation.AutoRunner`, which never calls
+``input()``/``Prompt.ask`` and exits on a clear reason (daily limit, max
+actions, consecutive failures or Ctrl+C).
+"""
+    from .automation import AutoRunner, DecisionPolicy, stdin_is_interactive
+
+    if dry_run and not stdin_is_interactive():
+        console.print("[dim]Non-interactive dry-run: scanning one profile and exiting[/dim]")
+        runner = AutoRunner(
+            device,
+            config,
+            app_selectors,
+            scraper,
+            ai_engine,
+            executor,
+            storage,
+            dry_run=True,
+            policy=DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
+            max_actions=1,
+            console=console,
+        )
+        return runner.run_forever(max_actions=1)
 
     if dry_run:
-        console.print("[yellow]DRY RUN - Analyzing one profile only[/yellow]")
+        console.print("[yellow]DRY RUN - analyzing and logging, no taps[/yellow]")
 
-    action_count = 0
+    runner = AutoRunner(
+        device,
+        config,
+        app_selectors,
+        scraper,
+        ai_engine,
+        executor,
+        storage,
+        dry_run=dry_run,
+        policy=DecisionPolicy.LIKE_IF_ABOVE_THRESHOLD,
+        max_actions=max_actions,
+        console=console,
+    )
+    summary = runner.run_forever(max_actions=max_actions)
+    console.print(str(summary))
+    return 0
 
-    try:
-        while True:
-            # Check daily limit
-            can_proceed, count = executor.check_daily_limit()
-            if not can_proceed:
-                console.print(f"[red]Daily limit reached ({count}/{config.safety.daily_action_limit})[/red]")
-                break
 
-            # Check break needed
-            if executor.check_break_needed(action_count):
-                executor.take_break()
+def run_reset(storage: Storage, *, full: bool, data_dir: Path) -> int:
+    """Non-interactive reset (never needs ADB).
 
-            # Scan
-            console.print(f"[dim]Scanning profile #{action_count + 1}...[/dim]")
-            start_time = time.time()
-            profile = scraper.scrape_profile()
-
-            # Deduplication (only counts actual likes/passes)
-            if storage.has_seen_profile(profile.profile_hash):
-                console.print("[yellow]Duplicate profile, passing...[/yellow]")
-                if not dry_run:
-                    executor.execute_pass()
-                action_count += 1
-                executor.wait_between_profiles()
-                continue
-
-            # Analyze
-            console.print("[dim]Analyzing...[/dim]")
-            ai_start = time.time()
-            ai_result = ai_engine.analyze_profile(profile)
-            latency_ms = int((time.time() - start_time) * 1000)  # Total time including AI
-
-            console.print(f"  Score: {ai_result.fit_score}/10 | Decision: {ai_result.decision} | Hook: {ai_result.hook_used}")
-
-            # Require BOTH decision == "like" AND fit_score >= min_auto_score
-            if ai_result.decision != "like" or ai_result.fit_score < config.safety.min_auto_score:
-                console.print(f"  [dim]Below threshold (decision={ai_result.decision}, score={ai_result.fit_score} < {config.safety.min_auto_score}), passing[/dim]")
-                if not dry_run:
-                    executor.execute_pass()
-                storage.log_profile(
-                    config.app, "auto", profile.profile_hash, ai_result.fit_score,
-                    ai_result.decision, "pass", ai_result.hook_used, "", latency_ms, profile.texts
-                )
-            else:
-                console.print(f"  [green]Above threshold, liking with opener[/green]")
-                if not dry_run:
-                    opener = ai_result.openers[0]  # Use first opener in auto mode
-                    result = executor.execute_like_with_opener(opener, auto_send=True, hook_used=ai_result.hook_used)
-                    if not result.success:
-                        console.print(f"  [red]Failed: {result.message}[/red]")
-                        if executor.should_abort_auto_mode():
-                            console.print("[red]Too many failures, aborting auto mode[/red]")
-                            break
-                    storage.log_profile(
-                        config.app, "auto", profile.profile_hash, ai_result.fit_score,
-                        ai_result.decision, "like" if result.success else "failed",
-                        ai_result.hook_used, opener if result.success else "", latency_ms, profile.texts
-                    )
-
-            action_count += 1
-
-            if dry_run:
-                # In dry-run auto mode, run once and exit
-                console.print("[yellow]DRY RUN complete - exiting auto mode[/yellow]")
-                break
-
-            executor.wait_between_profiles()
-
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Stopped by user[/yellow]")
-
+    --reset       delete history.db entirely (config/selectors/device untouched)
+    --reset-rows  delete every log row but keep the schema
+    """
+    if full:
+        removed = reset_history_db(data_dir)
+        console.print(
+            "[green]History database wiped.[/green]" if removed
+            else "[yellow]No history database found.[/yellow]"
+        )
+    else:
+        count = storage.reset()
+        console.print(f"[green]Removed {count} profile log row(s) and cleared match/ab-test data.[/green]")
     return 0
 
 
@@ -386,7 +370,23 @@ Examples:
     parser.add_argument("--setup-check", action="store_true", help="Run diagnostic check")
     parser.add_argument("--wireless", metavar="IP", help="Connect via Wireless ADB (IP:5555)")
     parser.add_argument("--stats", action="store_true", help="Show statistics (works offline)")
-
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Delete history.db entirely (offline, no ADB needed) and exit",
+    )
+    parser.add_argument(
+        "--reset-rows",
+        action="store_true",
+        help="Delete all logged rows but keep the schema (offline, no ADB needed) and exit",
+    )
+    parser.add_argument(
+        "--max-actions",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Stop auto mode after N profiles (default: 0 = until daily limit/breaks/failures)",
+    )
     args = parser.parse_args()
 
     print_banner()
@@ -406,6 +406,10 @@ Examples:
 
     # Initialize storage (needed for --stats, works offline)
     storage = Storage(DATA_DIR)
+
+    # Handle --reset BEFORE connecting to ADB (offline, safe)
+    if args.reset or args.reset_rows:
+        return run_reset(storage, full=args.reset, data_dir=DATA_DIR)
 
     # Handle --stats BEFORE connecting to ADB (works offline)
     if args.stats:
@@ -459,7 +463,7 @@ Examples:
 
     try:
         if args.mode == "auto":
-            return run_auto_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run)
+            return run_auto_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run, args.max_actions)
         else:
             return run_copilot_mode(device, config, app_selectors, scraper, ai_engine, executor, storage, args.dry_run)
     finally:

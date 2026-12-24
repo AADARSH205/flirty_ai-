@@ -311,6 +311,13 @@ class AsyncDeviceManager:
         try:
             await self._run_sync(self._d.set_input_ime, False)
             self._ime_was_enabled = False
+            # Non-interactive runs must not pretend success without typing.
+            try:
+                non_interactive = not sys.stdin.isatty()
+            except Exception:
+                non_interactive = False
+            if non_interactive:
+                return False  # Caller reports failure; clipboard still holds text.
             return True  # Caller handles clipboard fallback
         except Exception:
             return False

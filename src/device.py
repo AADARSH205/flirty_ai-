@@ -302,10 +302,15 @@ class DeviceManager:
         except Exception:
             pass
 
-        # Fallback: clipboard + manual paste prompt
+        # Fallback: clipboard + manual paste prompt (interactive terminals only).
+        # In a non-interactive session (pipe/cron/CI) never block on input():
+        # the clipboard still holds the text, but the action is reported as a
+        # failure so the runner can count it and stop if it repeats.
         try:
             self.d.set_input_ime(False)
             self._ime_was_enabled = False
+            if not sys.stdin.isatty():
+                return False
             print("\n⚠️  FastInputIME blocked. Text copied to clipboard.")
             print("   Please long-press the input field and select 'Paste' manually.")
             input("   Press Enter after pasting...")

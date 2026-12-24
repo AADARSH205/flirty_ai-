@@ -175,6 +175,21 @@ class Storage:
             conn.commit()
             return cursor.lastrowid
 
+    def reset(self) -> int:
+        """Delete every logged profile/match/message/ab-test row.
+
+        Returns the number of profile log rows removed. Schema and indices are
+        kept, so the database stays usable immediately after a reset.
+        """
+        with self._conn() as conn:
+            cursor = conn.execute("DELETE FROM profile_logs")
+            removed = cursor.rowcount
+            conn.execute("DELETE FROM match_logs")
+            conn.execute("DELETE FROM conversation_messages")
+            conn.execute("DELETE FROM ab_test_results")
+            conn.commit()
+            return removed
+
     def render_stats(self) -> None:
         """Display statistics summary with match tracking funnel."""
         console = Console()
