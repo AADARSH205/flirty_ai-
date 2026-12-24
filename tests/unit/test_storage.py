@@ -145,6 +145,20 @@ class TestStorage:
         assert "2" in captured.out  # Total count
         assert "Likes" in captured.out
         assert "Passes" in captured.out
+    
+    def test_render_stats_shows_match_funnel(self, storage, capsys):
+        """render_stats should show match funnel when match data exists."""
+        from src.match_tracker import MatchTracker
+        
+        storage.log_profile("hinge", "copilot", "h1", 8, "like", "like", "travel hook", "Love to travel!", 100, ["text"])
+        
+        tracker = MatchTracker(storage)
+        match_id = tracker.record_match("hinge", "h1", hook_used="travel hook", chosen_opener="Love to travel!")
+        tracker.update_match_status(match_id, "replied")
+        
+        storage.render_stats()
+        captured = capsys.readouterr()
+        assert "Match Funnel" in captured.out
 
     def test_timestamp_format(self, storage):
         """Timestamp should be ISO format."""

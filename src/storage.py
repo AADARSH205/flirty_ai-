@@ -59,6 +59,30 @@ class Storage:
                 )
             """)
             conn.execute("""
+                CREATE TABLE IF NOT EXISTS match_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    app TEXT NOT NULL,
+                    profile_hash TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'matched',
+                    messages_count INTEGER NOT NULL DEFAULT 0,
+                    hook_used TEXT,
+                    chosen_opener TEXT,
+                    notes TEXT,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS conversation_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    match_id INTEGER NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    sender TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    FOREIGN KEY (match_id) REFERENCES match_logs(id)
+                )
+            """)
+            conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_profile_hash ON profile_logs(profile_hash)
             """)
             conn.execute("""
@@ -66,6 +90,12 @@ class Storage:
             """)
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_app_date ON profile_logs(app, date(timestamp))
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_match_profile_hash ON match_logs(profile_hash)
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_match_status ON match_logs(status)
             """)
             conn.commit()
 
@@ -127,7 +157,7 @@ class Storage:
             return cursor.lastrowid
 
     def render_stats(self) -> None:
-        """Display statistics summary."""
+        """Display statistics summary with match tracking funnel."""
         console = Console()
 
         with self._conn() as conn:
@@ -142,6 +172,16 @@ class Storage:
                 FROM profile_logs
             """)
             overall = cursor.fetchone()
+
+            # Match funnel stats
+            cursor = conn.execute("""
+                SELECT
+                    COUNT(*) as total_matches,
+                    SUM(CASE WHEN status IN ('replied', 'date_requested', 'date_scheduled') THEN 1 ELSE 0 END) as replies,
+                    SUM(CASE WHEN status IN ('date_requested', 'date_scheduled') THEN 1 ELSE 0 END) as dates
+                FROM match_logs
+            """)
+            matches = cursor.fetchone()
 
             # Today stats
             today = date.today().isoformat()
@@ -170,6 +210,20 @@ class Storage:
             """)
             by_app = cursor.fetchall()
 
+            # Top performing openers
+            cursor = conn.execute("""
+                SELECT 
+                    chosen_opener,
+                    COUNT(*) as match_count,
+                    SUM(CASE WHEN status IN ('replied', 'date_requested', 'date_scheduled') THEN 1 ELSE 0 END) as reply_count
+                FROM match_logs
+                WHERE chosen_opener IS NOT NULL AND chosen_opener != ''
+                GROUP BY chosen_opener
+                ORDER BY match_count DESC, reply_count DESC
+                LIMIT 5
+            """)
+            top_openers = cursor.fetchall()
+
             # Recent activity (last 10)
             cursor = conn.execute("""
                 SELECT timestamp, app, mode, fit_score, ai_decision, user_action, hook_used
@@ -189,6 +243,27 @@ class Storage:
         table.add_row("Skips", str(overall["skips"] or 0))
         table.add_row("Avg Fit Score", f"{overall['avg_score']:.1f}" if overall["avg_score"] else "N/A")
         console.print(table)
+
+        # Match funnel table
+        if matches:
+            total_likes = overall["likes"] or 0
+            total_matches = matches["total_matches"] or 0
+            total_replies = matches["replies"] or 0
+            total_dates = matches["dates"] or 0
+            
+            match_rate = (total_matches / total_likes * 100) if total_likes > 0 else 0
+            reply_rate = (total_replies / total_matches * 100) if total_matches > 0 else 0
+            date_rate = (total_dates / total_replies * 100) if total_replies > 0 else 0
+
+            funnel = Table(title="💘 Match Funnel", show_header=True, header_style="bold red")
+            funnel.add_column("Stage", style="cyan")
+            funnel.add_column("Count", style="green")
+            funnel.add_column("Conversion %", style="yellow")
+            funnel.add_row("Likes Sent", str(total_likes), "100%")
+            funnel.add_row("Matches", str(total_matches), f"{match_rate:.1f}%")
+            funnel.add_row("Replies", str(total_replies), f"{reply_rate:.1f}%")
+            funnel.add_row("Dates", str(total_dates), f"{date_rate:.1f}%")
+            console.print(funnel)
 
         # Today table
         if today_stats:
@@ -216,6 +291,23 @@ class Storage:
                     str(row["likes"]),
                     str(row["passes"]),
                     f"{row['avg_score']:.1f}" if row["avg_score"] else "N/A"
+                )
+            console.print(table)
+
+        # Top openers table
+        if top_openers:
+            table = Table(title="🏆 Top Performing Openers", show_header=True, header_style="bold cyan")
+            table.add_column("Opener", style="white", max_width=35)
+            table.add_column("Matches", style="green")
+            table.add_column("Replies", style="magenta")
+            for row in top_openers:
+                opener = row["chosen_opener"]
+                if len(opener) > 32:
+                    opener = opener[:29] + "..."
+                table.add_row(
+                    opener,
+                    str(row["match_count"] or 0),
+                    str(row["reply_count"] or 0)
                 )
             console.print(table)
 
